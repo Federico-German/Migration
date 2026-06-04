@@ -68,3 +68,16 @@ class EnrichedSemanticModel(BaseModel):
     views: List[ViewSchema]
     relationships: List[RelationshipSchema]
     warnings: List[str]
+
+
+class FieldDescription(BaseModel):
+    """Lightweight schema for a single field description from the batch pass."""
+
+    name: str
+    description: str
+
+
+class DescriptionBatch(BaseModel):
+    """Structured output schema for a batch of field descriptions."""
+
+    descriptions: List[FieldDescription]

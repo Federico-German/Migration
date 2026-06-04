@@ -14,6 +14,7 @@ import time
 from typing import Any
 
 from tableau_migrate.agent.baseline import build_deterministic_baseline
+from tableau_migrate.agent.descriptions import _enrich_descriptions
 from tableau_migrate.agent.llm import build_chat_model
 from tableau_migrate.agent.mcp import get_analyze_tools, get_generate_tools
 from tableau_migrate.agent.prompts import get_system_prompt
@@ -26,6 +27,25 @@ from tableau_migrate.agent.tools import (
 )
 
 logger = logging.getLogger(__name__)
+
+
+def _get_enrich_token_usage(
+    descriptions: dict,
+) -> dict[str, int]:
+    """Return token usage for description enrichment.
+
+    Currently returns zero usage as a placeholder; actual token counts
+    from ``.batch()`` responses are not yet surfaced by LangChain's
+    structured output API. This function exists as a seam for patching
+    in tests and future instrumentation.
+
+    Args:
+        descriptions: The description map returned by ``_enrich_descriptions``.
+
+    Returns:
+        Dict with ``input_tokens``, ``output_tokens``, ``total_tokens``.
+    """
+    return {"input_tokens": 0, "output_tokens": 0, "total_tokens": 0}
 
 
 def run_ingest_phase(state: dict[str, Any]) -> dict[str, Any]:
@@ -162,9 +182,49 @@ def run_analyze_phase(state: dict[str, Any]) -> dict[str, Any]:
             ]
             confidence = 0.85
 
+        # 5. Description enrichment pass — fills undescribed fields
+        ds_fields = [
+            f
+            for v in ds_dump.get("views", [])
+            for f in v.get("fields", [])
+        ]
+        enrich_descriptions = _enrich_descriptions(llm, ds_fields, ds_name)
+        enrich_token_usage = _get_enrich_token_usage(enrich_descriptions)
+
+        if enrich_descriptions:
+            for view in ds_dump.get("views", []):
+                for field in view.get("fields", []):
+                    if field.get("description") is None:
+                        desc = enrich_descriptions.get(field["name"])
+                        if desc is not None:
+                            field["description"] = desc
+
+        n_described = sum(
+            1 for f in ds_fields if f.get("description") is not None
+        )
+        n_total = len(ds_fields)
+        reasoning_chain.append(
+            f"Description enrichment: {n_described}/{n_total} fields described."
+        )
+
         all_views.extend(ds_dump.get("views", []))
         all_relationships.extend(ds_dump.get("relationships", []))
         all_warnings.extend(ds_dump.get("warnings", []))
+
+        combined_token_usage = {
+            "input_tokens": (
+                react_result["token_usage"].get("input_tokens", 0)
+                + enrich_token_usage.get("input_tokens", 0)
+            ),
+            "output_tokens": (
+                react_result["token_usage"].get("output_tokens", 0)
+                + enrich_token_usage.get("output_tokens", 0)
+            ),
+            "total_tokens": (
+                react_result["token_usage"].get("total_tokens", 0)
+                + enrich_token_usage.get("total_tokens", 0)
+            ),
+        }
 
         record = create_reasoning_record(
             phase="analyze",
@@ -172,7 +232,7 @@ def run_analyze_phase(state: dict[str, Any]) -> dict[str, Any]:
             reasoning_chain=reasoning_chain,
             alternatives_considered=[],
             confidence=confidence,
-            token_usage=react_result["token_usage"],
+            token_usage=combined_token_usage,
         )
         reasoning_log.append(dict(record))
 

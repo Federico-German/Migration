@@ -146,3 +146,25 @@ class TestValidatePrompt:
         lower = VALIDATE_SYSTEM_PROMPT.lower()
         assert "password" not in lower
         assert "sk-" not in lower
+
+
+class TestDescribePrompt:
+    """Describe prompt drives one-line business-intent description generation."""
+
+    def test_get_system_prompt_describe_returns_non_empty(self):
+        prompt = get_system_prompt("describe")
+        assert isinstance(prompt, str)
+        assert len(prompt.strip()) > 50
+
+    def test_describe_prompt_contains_business_intent(self):
+        prompt = get_system_prompt("describe")
+        assert "business" in prompt.lower() or "business-intent" in prompt.lower()
+
+    def test_describe_prompt_contains_one_line(self):
+        prompt = get_system_prompt("describe")
+        assert "one-line" in prompt.lower() or "one line" in prompt.lower()
+
+    def test_describe_prompt_no_secrets(self):
+        prompt = get_system_prompt("describe")
+        assert "sk-" not in prompt
+        assert "password" not in prompt.lower()

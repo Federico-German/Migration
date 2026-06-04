@@ -87,11 +87,16 @@ for w in inv.get("warnings", []):
 sm = result.get("semantic_model", {})
 views = sm.get("views", [])
 print(f"\n=== SEMANTIC MODEL ({len(views)} views) ===")
+all_fields = [f for v in views for f in v.get("fields", [])]
+described = [f for f in all_fields if f.get("description")]
+print(f"  Description coverage: {len(described)}/{len(all_fields)} fields")
 for v in views:
     fields = v.get("fields", [])
     risky = [f for f in fields if f.get("migration_risk") != "low"]
     needs_review = [f for f in fields if f.get("needs_human_review")]
+    v_described = [f for f in fields if f.get("description")]
     print(f"  view: {v.get('name')} — {len(fields)} fields, "
+          f"{len(v_described)} described, "
           f"{len(risky)} risky, {len(needs_review)} need review")
 
 out_path = Path(OUTPUT) / "migration_summary.json"
@@ -101,6 +106,10 @@ out_path.write_text(json.dumps({
     "log": str(run_logger.log_path),
     "needs_refinement": result.get("needs_refinement"),
     "refinement_count": result.get("refinement_count"),
+    "description_coverage": {
+        "described": len(described),
+        "total": len(all_fields),
+    },
     "artifacts": artifacts,
     "validation_results": result.get("validation_results", []),
     "semantic_model_views": [
