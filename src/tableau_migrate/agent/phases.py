@@ -29,6 +29,48 @@ from tableau_migrate.agent.tools import (
 logger = logging.getLogger(__name__)
 
 
+def render_model_content(
+    view_names: list[str],
+    relationships: list[dict],
+    connection_name: str,
+) -> str:
+    """Render a LookML model file with connection, includes, and explores.
+
+    Args:
+        view_names: List of view names to include and expose.
+        relationships: List of relationship dicts with keys ``from_view``,
+            ``to_view``, ``type``, and ``sql_on``.
+        connection_name: Value for the ``connection:`` declaration.
+
+    Returns:
+        A string containing valid LookML model file content.
+    """
+    joins_by_from: dict[str, list[dict]] = {}
+    for rel in relationships:
+        from_v = rel.get("from_view", "")
+        joins_by_from.setdefault(from_v, []).append(rel)
+
+    lines: list[str] = [f'connection: "{connection_name}"', ""]
+    for vn in sorted(view_names):
+        lines.append(f'include: "/views/{vn}.view.lkml"')
+    lines.append("")
+    for vn in sorted(view_names):
+        label = vn.replace("_", " ").title()
+        lines.append(f"explore: {vn} {{")
+        lines.append(f'  label: "{label}"')
+        for rel in joins_by_from.get(vn, []):
+            to_v = rel.get("to_view", "")
+            rel_type = rel.get("type", "many_to_one")
+            sql_on = rel.get("sql_on", "")
+            lines.append(f"  join: {to_v} {{")
+            lines.append(f"    relationship: {rel_type}")
+            lines.append(f"    sql_on: {sql_on} ;;")
+            lines.append("  }")
+        lines.append("}")
+        lines.append("")
+    return "\n".join(lines)
+
+
 def _get_enrich_token_usage(
     descriptions: dict,
 ) -> dict[str, int]:
@@ -327,6 +369,17 @@ def run_generate_phase(state: dict[str, Any]) -> dict[str, Any]:
             token_usage=react_result["token_usage"],
         )
         reasoning_log.append(dict(record))
+
+    view_names = [v.get("name", "unknown") for v in views]
+    relationships = semantic_model.get("relationships", [])
+    connection_name = state.get("raw_inventory", {}).get(
+        "workbook_name", "migrated"
+    )
+    model_content = render_model_content(
+        view_names, relationships, connection_name
+    )
+    model_path = f"{output_dir}/migrated.model.lkml"
+    artifacts[model_path] = model_content
 
     duration_ms = int((time.perf_counter() - t0) * 1000)
     if logger:

@@ -310,6 +310,75 @@ class TestRunLoggingTokenAccumulation:
             assert "iteration" in evt
 
 
+class TestModelFileGeneration:
+    """Tasks 4.1 + 4.2 — full graph produces model file with correct content."""
+
+    def test_generated_artifacts_contains_model_file(self, tmp_path):
+        from tableau_migrate.agent.hitl import build_auto_graph
+        graph = build_auto_graph()
+        state = _make_initial_state(str(SIMPLE_TWB), str(tmp_path))
+        result = graph.invoke(state)
+        artifacts = result.get("generated_artifacts", {})
+        model_keys = [k for k in artifacts if "model" in k]
+        assert len(model_keys) >= 1
+
+    def test_model_file_path_convention(self, tmp_path):
+        from tableau_migrate.agent.hitl import build_auto_graph
+        graph = build_auto_graph()
+        state = _make_initial_state(str(SIMPLE_TWB), str(tmp_path))
+        result = graph.invoke(state)
+        artifacts = result.get("generated_artifacts", {})
+        expected = str(tmp_path / "migrated.model.lkml")
+        assert expected in artifacts
+
+    def test_model_file_contains_connection(self, tmp_path):
+        from tableau_migrate.agent.hitl import build_auto_graph
+        graph = build_auto_graph()
+        state = _make_initial_state(str(SIMPLE_TWB), str(tmp_path))
+        result = graph.invoke(state)
+        artifacts = result.get("generated_artifacts", {})
+        expected = str(tmp_path / "migrated.model.lkml")
+        content = artifacts.get(expected, "")
+        assert "connection:" in content
+
+    def test_model_file_contains_include_for_each_view(self, tmp_path):
+        from tableau_migrate.agent.hitl import build_auto_graph
+        graph = build_auto_graph()
+        state = _make_initial_state(str(SIMPLE_TWB), str(tmp_path))
+        result = graph.invoke(state)
+        artifacts = result.get("generated_artifacts", {})
+        expected = str(tmp_path / "migrated.model.lkml")
+        content = artifacts.get(expected, "")
+        semantic_views = result.get("semantic_model", {}).get("views", [])
+        for view in semantic_views:
+            view_name = view.get("name", "")
+            assert f'include: "/views/{view_name}.view.lkml"' in content
+
+    def test_model_file_contains_explore_for_each_view(self, tmp_path):
+        from tableau_migrate.agent.hitl import build_auto_graph
+        graph = build_auto_graph()
+        state = _make_initial_state(str(SIMPLE_TWB), str(tmp_path))
+        result = graph.invoke(state)
+        artifacts = result.get("generated_artifacts", {})
+        expected = str(tmp_path / "migrated.model.lkml")
+        content = artifacts.get(expected, "")
+        semantic_views = result.get("semantic_model", {}).get("views", [])
+        for view in semantic_views:
+            view_name = view.get("name", "")
+            assert f"explore: {view_name} {{" in content
+
+    def test_artifacts_contain_both_views_and_model(self, tmp_path):
+        from tableau_migrate.agent.hitl import build_auto_graph
+        graph = build_auto_graph()
+        state = _make_initial_state(str(SIMPLE_TWB), str(tmp_path))
+        result = graph.invoke(state)
+        artifacts = result.get("generated_artifacts", {})
+        has_view = any(k.endswith(".view.lkml") for k in artifacts)
+        has_model = any("model" in k for k in artifacts)
+        assert has_view
+        assert has_model
+
+
 class TestOldRunnerIsGone:
     """Task 6.3 — workflow.runner and workflow.nodes raise ImportError."""
 
