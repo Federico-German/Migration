@@ -25,6 +25,159 @@ from tableau_migrate.knowledge.search import search_lookml_docs, search_tableau_
 _Mode = str
 
 
+def _normalize_relationship(rel: dict) -> dict:
+    """Normalize LLM-generated relationship dicts to match RelationshipSchema.
+
+    The LLM may use ``from_view``/``to_view`` instead of the expected
+    ``left_view``/``right_view``, or ``join_key`` instead of ``join_field``.
+    This function maps common aliases to the canonical field names.
+    """
+    _ALIASES: dict[str, str] = {
+        "from_view": "left_view",
+        "to_view": "right_view",
+        "source_view": "left_view",
+        "target_view": "right_view",
+        "join_key": "join_field",
+        "join_keys": "join_field",
+        "join_on": "join_field",
+        "type": "relationship",
+        "cardinality": "relationship",
+    }
+    out: dict = {}
+    for key, val in rel.items():
+        canonical = _ALIASES.get(key, key)
+        if canonical not in out:
+            out[canonical] = val
+    # Defaults for required fields the LLM may omit
+    out.setdefault("confidence", 0.7)
+    out.setdefault("reasoning", "Inferred by LLM during enrichment.")
+    out.setdefault("relationship", "many_to_one")
+    out.setdefault("join_field", "unknown")
+    return out
+
+
+def _merge_semantic_model(existing: dict, incoming: dict) -> dict:
+    """Merge an LLM-enriched model into the existing baseline.
+
+    Strategy:
+    - **Fields**: start from ALL baseline fields; overlay enriched
+      versions matched by ``name`` or ``original_name``.
+    - **Relationships**: normalized and replaced wholesale (the baseline
+      starts with none).
+    - **Warnings**: deduplicated union.
+    """
+    import logging
+    log = logging.getLogger(__name__)
+
+    merged = dict(existing)
+
+    # --- preserve extra keys from incoming ---
+    _HANDLED = {"views", "relationships", "warnings"}
+    for k, v in incoming.items():
+        if k not in _HANDLED:
+            merged[k] = v
+
+    # --- build lookup of base views ---
+    base_views_by_name = {
+        v["name"]: v for v in existing.get("views", [])
+    }
+    incoming_views = {
+        v.get("name", ""): v
+        for v in incoming.get("views", [])
+    }
+
+    log.info(
+        "merge: base_views=%s incoming_views=%s",
+        list(base_views_by_name.keys()),
+        list(incoming_views.keys()),
+    )
+
+    merged_views = []
+    matched_incoming = set()
+
+    for vname, base_view in base_views_by_name.items():
+        inc_view = incoming_views.get(vname)
+        if inc_view is None:
+            merged_views.append(base_view)
+            continue
+
+        matched_incoming.add(vname)
+
+        # Build index of incoming fields by name + original_name
+        inc_by_name: dict[str, dict] = {}
+        for f in inc_view.get("fields", []):
+            inc_by_name[f["name"]] = f
+            orig = f.get("original_name", "")
+            if orig:
+                inc_by_name[orig] = f
+
+        base_fields = base_view.get("fields", [])
+        log.info(
+            "merge view %r: base=%d fields, incoming=%d fields",
+            vname, len(base_fields),
+            len(inc_view.get("fields", [])),
+        )
+
+        # Start from all baseline fields, overlay enriched
+        merged_fields = []
+        seen_names: set[str] = set()
+
+        for bf in base_fields:
+            bname = bf["name"]
+            borig = bf.get("original_name", "")
+            enriched = (
+                inc_by_name.get(bname)
+                or inc_by_name.get(borig)
+            )
+            if enriched and enriched["name"] not in seen_names:
+                # Overlay: start from baseline, update with
+                # non-None enriched values to preserve schema
+                merged_f = dict(bf)
+                for k, v in enriched.items():
+                    if v is not None or k not in merged_f:
+                        merged_f[k] = v
+                merged_fields.append(merged_f)
+                seen_names.add(merged_f["name"])
+            elif bname not in seen_names:
+                merged_fields.append(bf)
+                seen_names.add(bname)
+
+        # Add new fields from LLM not in baseline
+        for f in inc_view.get("fields", []):
+            if f["name"] not in seen_names:
+                merged_fields.append(f)
+                seen_names.add(f["name"])
+
+        log.info(
+            "merge view %r result: %d fields",
+            vname, len(merged_fields),
+        )
+
+        merged_view = dict(base_view)
+        merged_view["fields"] = merged_fields
+        merged_views.append(merged_view)
+
+    # Views added by LLM that weren't in the baseline
+    for vname, v in incoming_views.items():
+        if vname not in matched_incoming:
+            merged_views.append(v)
+
+    merged["views"] = merged_views
+
+    # --- merge relationships (normalize keys) ---
+    raw_rels = incoming.get("relationships", [])
+    merged["relationships"] = [
+        _normalize_relationship(r) for r in raw_rels
+    ]
+
+    # --- merge warnings ---
+    base_warnings = set(existing.get("warnings", []))
+    inc_warnings = set(incoming.get("warnings", []))
+    merged["warnings"] = sorted(base_warnings | inc_warnings)
+
+    return merged
+
+
 def _make_semantic_model_tools(store: dict) -> list:
     """Create read/update semantic model tools scoped to the provided store.
 
@@ -47,9 +200,35 @@ def _make_semantic_model_tools(store: dict) -> list:
 
     @tool
     def update_semantic_model(model: dict) -> dict:
-        """Write the enriched semantic model to the phase store."""
-        store["model"] = model
-        return {"success": True}
+        """Merge enriched fields into the baseline semantic model.
+
+        The incoming model is merged with the existing baseline:
+        - Fields present in both are updated to the enriched version
+        - Baseline fields not touched by the LLM are preserved
+        - Relationship keys are normalized to match RelationshipSchema
+        """
+        existing = store.get("model", {})
+        ex_views = existing.get("views", [])
+        ex_n = len(ex_views[0].get("fields", [])) if ex_views else 0
+        inc_views = model.get("views", [])
+        inc_n = len(inc_views[0].get("fields", [])) if inc_views else 0
+        inc_vnames = [v.get("name", "?") for v in inc_views]
+        ex_vnames = [v.get("name", "?") for v in ex_views]
+        print(
+            f"[update_semantic_model] "
+            f"existing: {len(ex_views)} views "
+            f"({ex_n} fields) names={ex_vnames}  |  "
+            f"incoming: {len(inc_views)} views "
+            f"({inc_n} fields) names={inc_vnames}"
+        )
+        store["model"] = _merge_semantic_model(existing, model)
+        views = store["model"].get("views", [])
+        n = len(views[0].get("fields", [])) if views else 0
+        print(
+            f"[update_semantic_model] "
+            f"merged: {len(views)} views ({n} fields)"
+        )
+        return {"success": True, "merged_fields": n}
 
     read_semantic_model.name = "read_semantic_model"
     update_semantic_model.name = "update_semantic_model"

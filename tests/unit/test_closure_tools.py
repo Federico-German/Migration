@@ -13,7 +13,10 @@ class TestMakeSemanticModelTools:
         tools = _make_semantic_model_tools(store)
         tool_map = {t.name: t for t in tools}
         tool_map["update_semantic_model"].invoke({"model": {"views": []}})
-        assert store.get("model") == {"views": []}
+        model = store.get("model")
+        assert model["views"] == []
+        assert "relationships" in model
+        assert "warnings" in model
 
     def test_tools_read_from_provided_store(self):
         from tableau_migrate.agent.mcp import _make_semantic_model_tools
@@ -33,8 +36,8 @@ class TestMakeSemanticModelTools:
         map_b = {t.name: t for t in tools_b}
         map_a["update_semantic_model"].invoke({"model": {"source": "A"}})
         map_b["update_semantic_model"].invoke({"model": {"source": "B"}})
-        assert store_a["model"]["source"] == "A"
-        assert store_b["model"]["source"] == "B"
+        assert store_a["model"].get("source") == "A"
+        assert store_b["model"].get("source") == "B"
 
     def test_tools_returned_include_update_and_read(self):
         from tableau_migrate.agent.mcp import _make_semantic_model_tools
@@ -74,7 +77,8 @@ class TestMakeWriteTool:
         with tempfile.TemporaryDirectory() as tmpdir:
             path = os.path.join(tmpdir, "test.lkml")
             write_tool = _make_write_tool(artifacts)
-            result = write_tool.invoke({"path": path, "content": "view: test {}"})
+            result = write_tool.invoke(
+                {"path": path, "content": "view: test {}"})
             assert result.get("success") is True
 
     def test_two_invocations_accumulate_in_same_dict(self):

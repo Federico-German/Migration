@@ -252,8 +252,8 @@ class TestAnalyzePhaseStorePreference:
 
         store_payload = {
             "views": [{
-                "name": "pipeline",
-                "source_datasource": "salesforce",
+                "name": "sample_superstore",
+                "source_datasource": "Sample - Superstore",
                 "fields": [{
                     "name": "Amount",
                     "original_name": "[Amount]",
@@ -313,7 +313,7 @@ class TestAnalyzePhaseStorePreference:
         result = run_analyze_phase(state)
         views = result["semantic_model"]["views"]
         assert len(views) >= 1
-        assert views[0]["name"] == "pipeline"
+        assert views[0]["name"] == "sample_superstore"
 
     def test_store_fields_preserved(self):
         llm = self._make_tool_call_llm()
@@ -322,8 +322,11 @@ class TestAnalyzePhaseStorePreference:
         views = result["semantic_model"]["views"]
         assert len(views) >= 1
         fields = views[0].get("fields", [])
-        assert len(fields) >= 1
-        assert fields[0]["name"] == "Amount"
+        field_names = [f["name"] for f in fields]
+        # LLM's enriched field is merged in
+        assert "Amount" in field_names
+        # Baseline fields are preserved
+        assert len(fields) >= 2
 
 
 class TestAnalyzePhaseBaselineFallback:

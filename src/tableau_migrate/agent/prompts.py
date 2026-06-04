@@ -73,6 +73,11 @@ scratch.
 - Identify shared entities across views (e.g. matching `order_id` fields)
 - Suggest join keys and relationship cardinality
 - Use explicit MCP join metadata when available; infer when not
+- Each relationship MUST use these exact keys:
+  `left_view`, `right_view`, `join_field`, `relationship`, `confidence`, `reasoning`
+  Example: {"left_view": "orders", "right_view": "customers",
+            "join_field": "customer_id", "relationship": "many_to_one",
+            "confidence": 0.9, "reasoning": "Shared customer_id field"}
 
 ## Confidence thresholds for reclassification
 
