@@ -26,12 +26,51 @@ _MEASURE_TYPE_MAP: dict[str, str] = {
     "string": "count_distinct",
 }
 
+_AGGREGATION_TO_MEASURE_TYPE: dict[str, str] = {
+    "sum": "sum",
+    "count": "count",
+    "avg": "average",
+    "average": "average",
+    "min": "min",
+    "max": "max",
+    "countd": "count_distinct",
+    "count_distinct": "count_distinct",
+    "median": "median",
+    "stdev": "number",
+    "var": "number",
+}
 
-def _infer_measure_type(datatype: Optional[str]) -> str:
-    """Return the LookML measure type for a given Tableau datatype.
 
-    Falls back to ``"sum"`` for unknown or ``None`` datatypes.
+def _infer_measure_type(
+    datatype: Optional[str],
+    aggregation: Optional[str] = None,
+    name: Optional[str] = None,
+) -> str:
+    """Return the LookML measure type using a three-tier cascade.
+
+    Tier 1: Tableau XML ``aggregation`` attribute (highest priority).
+    Tier 2: Field name heuristics (``*_count``, ``avg_*``, etc.).
+    Tier 3: Datatype fallback (current behaviour, last resort).
     """
+    # Tier 1: aggregation attribute
+    if aggregation is not None:
+        mapped = _AGGREGATION_TO_MEASURE_TYPE.get(aggregation.lower())
+        if mapped is not None:
+            return mapped
+
+    # Tier 2: name heuristics
+    if name is not None:
+        n = name.lower()
+        if n.endswith("_count") or n == "count":
+            return "count"
+        if n.startswith("avg_") or n.endswith("_avg") or n == "avg":
+            return "average"
+        if n.endswith("_min") or n == "min":
+            return "min"
+        if n.endswith("_max") or n == "max":
+            return "max"
+
+    # Tier 3: datatype fallback
     if datatype is None:
         return "sum"
     return _MEASURE_TYPE_MAP.get(datatype.lower(), "sum")
@@ -81,6 +120,8 @@ _UNKNOWN_CATEGORY_DEFAULT: dict[str, Any] = {
 def map_category_to_lookml(
     category: str,
     datatype: Optional[str] = None,
+    aggregation: Optional[str] = None,
+    name: Optional[str] = None,
 ) -> dict[str, Any]:
     """Map a classification category to LookML field attributes.
 
@@ -96,7 +137,9 @@ def map_category_to_lookml(
     )
     result = dict(entry)
     if result["lookml_type"] == "measure":
-        result["measure_type"] = _infer_measure_type(datatype)
+        result["measure_type"] = _infer_measure_type(
+            datatype, aggregation=aggregation, name=name
+        )
     return result
 
 
@@ -125,6 +168,50 @@ def _rehydrate_datasource(
 _DEFAULT_TIMEFRAMES = [
     "raw", "date", "week", "month", "quarter", "year",
 ]
+
+
+# ---------------------------------------------------------------------------
+# Primary key detection (Decision 4)
+# ---------------------------------------------------------------------------
+
+
+def _pk_score(name: str) -> int:
+    """Return a priority score for a potential primary key field name.
+
+    3 = exact 'id', 2 = ends with '_id', 1 = other patterns, 0 = no match.
+    """
+    n = name.lower()
+    if n == "id":
+        return 3
+    if n.endswith("_id"):
+        return 2
+    if n.endswith("_key") or n in ("pk", "record_id", "unique_id"):
+        return 1
+    return 0
+
+
+def _detect_primary_key(
+    field_schemas: list[dict[str, Any]],
+) -> Optional[str]:
+    """Scan field_schemas and return the best PK candidate name, or None.
+
+    Only considers fields with ``lookml_type == "dimension"`` and
+    ``datatype in ("integer", "string")``.  Highest score wins; ties
+    broken by shortest name.
+    """
+    candidates = [
+        f for f in field_schemas
+        if f.get("lookml_type") == "dimension"
+        and f.get("datatype", "").lower() in ("integer", "string")
+        and _pk_score(f["name"]) > 0
+    ]
+    if not candidates:
+        return None
+    winner = max(
+        candidates,
+        key=lambda f: (_pk_score(f["name"]), -len(f["name"])),
+    )
+    return winner["name"]
 
 
 # ---------------------------------------------------------------------------
@@ -161,7 +248,10 @@ def build_deterministic_baseline(
     for nf in ds.fields:
         norm_name = nf.name
         cr = classify_field(nf, llm_enabled=False)
-        mapping = map_category_to_lookml(cr.category, nf.datatype)
+        mapping = map_category_to_lookml(
+            cr.category, nf.datatype,
+            aggregation=nf.aggregation, name=norm_name,
+        )
 
         if nf.formula is not None:
             # Calculated field: translate formula to SQL
@@ -192,6 +282,14 @@ def build_deterministic_baseline(
                 formula=None,
                 sql=f"${{TABLE}}.{norm_name}",
             ))
+
+    # Detect and set primary key
+    pk_name = _detect_primary_key(field_schemas)
+    if pk_name is not None:
+        for fs in field_schemas:
+            if fs["name"] == pk_name:
+                fs["primary_key"] = True
+                break
 
     view_name = normalize_identifier(ds.label or ds.name)
 

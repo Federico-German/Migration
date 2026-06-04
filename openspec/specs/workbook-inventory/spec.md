@@ -28,6 +28,14 @@ The system SHALL extract an inventory of Tableau workbook contents that includes
 - **WHEN** dashboards reference worksheets
 - **THEN** the inventory records, for every dashboard, the list of worksheets it contains
 
+#### Scenario: Aggregation attribute is extracted
+- **WHEN** a `<column>` element has an `aggregation` attribute (e.g. `aggregation="Sum"`)
+- **THEN** the corresponding `FieldRef` or `CalculatedFieldInventory` record has `aggregation` set to that value
+
+#### Scenario: Missing aggregation attribute defaults to None
+- **WHEN** a `<column>` element has no `aggregation` attribute
+- **THEN** the corresponding record has `aggregation` set to `None`
+
 ### Requirement: Tolerate missing optional metadata
 
 The system SHALL continue inventory extraction when optional Tableau metadata is missing and SHALL record structured warnings rather than failing the run.

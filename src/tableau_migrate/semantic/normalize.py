@@ -151,10 +151,11 @@ def _normalize_datasources(
             )
         ds_id = generate_id("datasource", ds_norm, parent_id=workbook_id)
 
-        # Combine regular fields and calculated fields for collision resolution
+        # Combine regular fields and calculated fields for collision resolution.
+        # Calculated fields: prefer caption over internal Tableau name.
         all_field_names = (
             [f.name for f in ds.fields]
-            + [c.name for c in ds.calculated_fields]
+            + [c.caption or c.name for c in ds.calculated_fields]
         )
         all_field_norm = resolve_collisions(all_field_names)
 
@@ -171,13 +172,14 @@ def _normalize_datasources(
                     label=field_label,
                     datatype=raw_f.datatype,
                     role=raw_f.role,
+                    aggregation=raw_f.aggregation,
                 )
             )
 
         for raw_c, norm_n in zip(
             ds.calculated_fields, all_field_norm[reg_count:]
         ):
-            field_label = _strip_brackets(raw_c.name)
+            field_label = raw_c.caption or _strip_brackets(raw_c.name)
             field_id = generate_id("field", norm_n, parent_id=ds_id)
             norm_fields.append(
                 NormalizedField(
@@ -188,6 +190,7 @@ def _normalize_datasources(
                     role=raw_c.role,
                     formula=raw_c.formula,
                     referenced_fields=raw_c.referenced_fields,
+                    aggregation=raw_c.aggregation,
                 )
             )
 

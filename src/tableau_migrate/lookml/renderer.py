@@ -9,6 +9,7 @@ from pydantic import BaseModel
 from tableau_migrate.semantic.models import NormalizedDatasource, NormalizedField
 from tableau_migrate.calculations.translator import translate_formula
 from tableau_migrate.lookml.agg_utils import _has_aggregate_function
+from tableau_migrate.agent.baseline import _infer_measure_type
 
 # Sentinel patched in tests to detect accidental LLM calls
 _llm_provider = None
@@ -125,7 +126,11 @@ def _render_field(field: NormalizedField) -> tuple[List[str], bool]:
 
     # --- Measures ---
     if role == "measure":
-        lkml_type = _MEASURE_TYPE_MAP.get(datatype, "sum")
+        lkml_type = _infer_measure_type(
+            datatype,
+            aggregation=getattr(field, "aggregation", None),
+            name=field.name,
+        )
         lines = [
             f"  measure: {field.name} {{",
             f"    label: \"{field.label}\"",

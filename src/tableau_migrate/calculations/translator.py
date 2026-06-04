@@ -44,6 +44,57 @@ _IF_THEN_ELSE_RE = re.compile(
     re.IGNORECASE | re.DOTALL,
 )
 
+# IIF(condition, true_val, false_val [, null_val])
+_IIF_RE = re.compile(
+    r"^IIF\s*\(\s*(.+?)\s*,\s*(.+?)\s*,\s*(.+?)(?:\s*,\s*(.+?))?\s*\)\s*$",
+    re.IGNORECASE | re.DOTALL,
+)
+
+# CASE [field] WHEN v1 THEN r1 ... [ELSE e] END
+_CASE_WHEN_RE = re.compile(
+    r"^CASE\s+(\[[^\]]+\])\s+((?:WHEN\s+.+?\s+THEN\s+.+?\s+)+)"
+    r"(?:ELSE\s+(.+?)\s+)?END\s*$",
+    re.IGNORECASE | re.DOTALL,
+)
+_WHEN_THEN_RE = re.compile(
+    r"WHEN\s+(.+?)\s+THEN\s+(.+?)(?=\s+WHEN|\s+ELSE|\s+END|$)",
+    re.IGNORECASE | re.DOTALL,
+)
+
+# DATEADD('part', n, [field])
+_DATEADD_RE = re.compile(
+    r"^DATEADD\s*\(\s*('[^']*')\s*,\s*(-?\d+)\s*,\s*(\[[^\]]+\])\s*\)\s*$",
+    re.IGNORECASE,
+)
+
+# DATEDIFF('part', [start], [end])
+_DATEDIFF_RE = re.compile(
+    r"^DATEDIFF\s*\(\s*('[^']*')\s*,\s*(\[[^\]]+\])\s*,\s*(\[[^\]]+\])\s*\)\s*$",
+    re.IGNORECASE,
+)
+
+# CONTAINS([field], "substring")
+_CONTAINS_RE = re.compile(
+    r'^CONTAINS\s*\(\s*(\[[^\]]+\])\s*,\s*"([^"]*)"\s*\)\s*$',
+    re.IGNORECASE,
+)
+
+# LEFT([field], n) / RIGHT([field], n)
+_LEFT_RE = re.compile(
+    r"^LEFT\s*\(\s*(\[[^\]]+\])\s*,\s*(\d+)\s*\)\s*$",
+    re.IGNORECASE,
+)
+_RIGHT_RE = re.compile(
+    r"^RIGHT\s*\(\s*(\[[^\]]+\])\s*,\s*(\d+)\s*\)\s*$",
+    re.IGNORECASE,
+)
+
+# ROUND([field], n)
+_ROUND_RE = re.compile(
+    r"^ROUND\s*\(\s*(\[[^\]]+\])\s*,\s*(\d+)\s*\)\s*$",
+    re.IGNORECASE,
+)
+
 # Valid SQL subset: only allows known-safe tokens (no raw SQL injection vectors)
 _VALID_SQL_RE = re.compile(
     r"^[a-zA-Z0-9_\s\.\(\),'\"\+\-\*/=<>!%\|\&\^\~\n]+$"
@@ -112,6 +163,130 @@ def translate_formula(
                 "Formula contains a LOD expression (FIXED/INCLUDE/EXCLUDE); "
                 "high-risk, requires human review."
             ),
+        )
+
+    # --- IIF(condition, true, false [, null_val]) ---
+    m = _IIF_RE.match(stripped)
+    if m:
+        condition = _translate_condition(m.group(1).strip())
+        true_val = _translate_value(m.group(2).strip())
+        false_val = _translate_value(m.group(3).strip())
+        null_val = m.group(4)
+        if null_val is not None:
+            null_val = _translate_value(null_val.strip())
+            # Extract field from condition for IS NULL check
+            field_m = re.match(r"(\[[^\]]+\])", m.group(1).strip())
+            if field_m:
+                field_sql = _field_name_to_sql(field_m.group(1))
+            else:
+                field_sql = condition.split()[0]
+            sql = (
+                f"CASE WHEN {field_sql} IS NULL THEN {null_val} "
+                f"WHEN {condition} THEN {true_val} ELSE {false_val} END"
+            )
+        else:
+            sql = (
+                f"CASE WHEN {condition} THEN {true_val} ELSE {false_val} END"
+            )
+        return TranslationResult(
+            status="supported",
+            sql_candidate=sql,
+            reason="IIF expression translated to CASE WHEN.",
+        )
+
+    # --- CASE [field] WHEN ... END ---
+    m = _CASE_WHEN_RE.match(stripped)
+    if m:
+        field_sql = _field_name_to_sql(m.group(1))
+        when_block = m.group(2)
+        else_clause = m.group(3)
+        parts = [f"CASE {field_sql}"]
+        for wm in _WHEN_THEN_RE.finditer(when_block):
+            val = _translate_value(wm.group(1).strip())
+            result_v = _translate_value(wm.group(2).strip())
+            parts.append(f"WHEN {val} THEN {result_v}")
+        if else_clause:
+            parts.append(f"ELSE {_translate_value(else_clause.strip())}")
+        parts.append("END")
+        sql = " ".join(parts)
+        return TranslationResult(
+            status="supported",
+            sql_candidate=sql,
+            reason="CASE/WHEN expression translated to SQL CASE.",
+        )
+
+    # --- DATEADD('part', n, [field]) ---
+    m = _DATEADD_RE.match(stripped)
+    if m:
+        part = m.group(1)
+        increment = m.group(2)
+        field_sql = _field_name_to_sql(m.group(3))
+        sql = f"DATEADD({part}, {increment}, {field_sql})"
+        return TranslationResult(
+            status="supported",
+            sql_candidate=sql,
+            reason="DATEADD translated to SQL DATEADD.",
+        )
+
+    # --- DATEDIFF('part', [start], [end]) ---
+    m = _DATEDIFF_RE.match(stripped)
+    if m:
+        part = m.group(1)
+        start_sql = _field_name_to_sql(m.group(2))
+        end_sql = _field_name_to_sql(m.group(3))
+        sql = f"DATEDIFF({part}, {start_sql}, {end_sql})"
+        return TranslationResult(
+            status="supported",
+            sql_candidate=sql,
+            reason="DATEDIFF translated to SQL DATEDIFF.",
+        )
+
+    # --- CONTAINS([field], "substr") ---
+    m = _CONTAINS_RE.match(stripped)
+    if m:
+        field_sql = _field_name_to_sql(m.group(1))
+        substr = m.group(2)
+        sql = f"{field_sql} LIKE '%{substr}%'"
+        return TranslationResult(
+            status="supported",
+            sql_candidate=sql,
+            reason="CONTAINS translated to SQL LIKE.",
+        )
+
+    # --- LEFT([field], n) ---
+    m = _LEFT_RE.match(stripped)
+    if m:
+        field_sql = _field_name_to_sql(m.group(1))
+        n = m.group(2)
+        sql = f"LEFT({field_sql}, {n})"
+        return TranslationResult(
+            status="supported",
+            sql_candidate=sql,
+            reason="LEFT translated to SQL LEFT.",
+        )
+
+    # --- RIGHT([field], n) ---
+    m = _RIGHT_RE.match(stripped)
+    if m:
+        field_sql = _field_name_to_sql(m.group(1))
+        n = m.group(2)
+        sql = f"RIGHT({field_sql}, {n})"
+        return TranslationResult(
+            status="supported",
+            sql_candidate=sql,
+            reason="RIGHT translated to SQL RIGHT.",
+        )
+
+    # --- ROUND([field], n) ---
+    m = _ROUND_RE.match(stripped)
+    if m:
+        field_sql = _field_name_to_sql(m.group(1))
+        n = m.group(2)
+        sql = f"ROUND({field_sql}, {n})"
+        return TranslationResult(
+            status="supported",
+            sql_candidate=sql,
+            reason="ROUND translated to SQL ROUND.",
         )
 
     # --- Aggregate ratio: SUM(x) / SUM(y) ---
@@ -197,11 +372,14 @@ def translate_formula(
 def _translate_condition(expr: str) -> str:
     """Lightly translate a Tableau condition expression to SQL."""
     # Replace [FieldName] with sql column refs
-    return re.sub(
+    result = re.sub(
         r"\[([^\]]+)\]",
         lambda m: _field_name_to_sql(f"[{m.group(1)}]"),
         expr,
     )
+    # Convert Tableau double-quoted strings to SQL single-quoted strings
+    result = re.sub(r'"([^"]*)"', r"'\1'", result)
+    return result
 
 
 def _translate_value(expr: str) -> str:
@@ -209,4 +387,7 @@ def _translate_value(expr: str) -> str:
     expr = expr.strip()
     if expr.startswith("["):
         return _field_name_to_sql(expr)
+    # Convert Tableau double-quoted strings to SQL single-quoted strings
+    if expr.startswith('"') and expr.endswith('"'):
+        return "'" + expr[1:-1] + "'"
     return expr

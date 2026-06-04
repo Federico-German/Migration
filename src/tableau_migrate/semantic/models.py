@@ -15,6 +15,7 @@ class NormalizedField(BaseModel):
     role: Optional[str] = None
     formula: Optional[str] = None
     referenced_fields: List[str] = Field(default_factory=list)
+    aggregation: Optional[str] = None
 
     model_config = {"frozen": True}
 

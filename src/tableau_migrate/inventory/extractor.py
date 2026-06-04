@@ -83,6 +83,7 @@ def _extract_datasources(
             col_name = col_el.get("name") or ""
             datatype = col_el.get("datatype")
             role = col_el.get("role")
+            aggregation = col_el.get("aggregation")
 
             calc_el = col_el.find("calculation")
             if calc_el is not None:
@@ -96,11 +97,17 @@ def _extract_datasources(
                         role=role,
                         formula=formula,
                         referenced_fields=referenced,
+                        aggregation=aggregation,
                     )
                 )
             else:
                 fields.append(
-                    FieldRef(name=col_name, datatype=datatype, role=role)
+                    FieldRef(
+                        name=col_name,
+                        datatype=datatype,
+                        role=role,
+                        aggregation=aggregation,
+                    )
                 )
 
         result.append(

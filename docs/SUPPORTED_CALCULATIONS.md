@@ -46,6 +46,77 @@ revenue - cost
 price * quantity
 ```
 
+### IIF Expression
+```
+IIF([Sales] > 0, "Yes", "No")
+IIF([Status] = "Active", 1, 0, -1)
+```
+Translates to:
+```sql
+CASE WHEN sales > 0 THEN 'Yes' ELSE 'No' END
+CASE WHEN status IS NULL THEN -1 WHEN status = 'Active' THEN 1 ELSE 0 END
+```
+The optional 4th argument (`null_value`) generates a leading `IS NULL` guard branch.
+
+### CASE / WHEN Expression
+```
+CASE [Region] WHEN "East" THEN 1 WHEN "West" THEN 2 ELSE 0 END
+CASE [Status] WHEN "Active" THEN 1 WHEN "Inactive" THEN 0 END
+```
+Translates to:
+```sql
+CASE region WHEN 'East' THEN 1 WHEN 'West' THEN 2 ELSE 0 END
+CASE status WHEN 'Active' THEN 1 WHEN 'Inactive' THEN 0 END
+```
+ELSE clause is optional.
+
+### DATEADD
+```
+DATEADD('month', 1, [Order Date])
+```
+Translates to:
+```sql
+DATEADD('month', 1, order_date)
+```
+
+### DATEDIFF
+```
+DATEDIFF('day', [Order Date], [Ship Date])
+```
+Translates to:
+```sql
+DATEDIFF('day', order_date, ship_date)
+```
+
+### CONTAINS
+```
+CONTAINS([Customer Name], "Corp")
+```
+Translates to:
+```sql
+customer_name LIKE '%Corp%'
+```
+
+### LEFT / RIGHT
+```
+LEFT([Product Code], 3)
+RIGHT([SKU], 4)
+```
+Translates to:
+```sql
+LEFT(product_code, 3)
+RIGHT(sku, 4)
+```
+
+### ROUND
+```
+ROUND([Discount], 2)
+```
+Translates to:
+```sql
+ROUND(discount, 2)
+```
+
 ---
 
 ## Unsupported Patterns (documented, not migrated)

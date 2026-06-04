@@ -11,6 +11,7 @@ class FieldRef(BaseModel):
     name: str
     datatype: Optional[str] = None
     role: Optional[str] = None
+    aggregation: Optional[str] = None
 
     model_config = {"frozen": True}
 
@@ -24,6 +25,7 @@ class CalculatedFieldInventory(BaseModel):
     role: Optional[str] = None
     formula: str
     referenced_fields: List[str] = Field(default_factory=list)
+    aggregation: Optional[str] = None
 
     model_config = {"frozen": True}
 
