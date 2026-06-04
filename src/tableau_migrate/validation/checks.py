@@ -152,7 +152,8 @@ def check_no_unsupported_in_lkml(
             continue
         content = view_file.read_text(errors="replace")
         pattern = re.compile(
-            r"(dimension|measure|dimension_group):\s+" + re.escape(fname) + r"\s*\{",
+            r"(dimension|measure|dimension_group):\s+" +
+            re.escape(fname) + r"\s*\{",
             re.IGNORECASE,
         )
         if pattern.search(content):
@@ -270,6 +271,65 @@ def check_llm_decisions_have_audit_records(
                     "audit record."
                 ),
             ))
+    return results
+
+
+def check_no_aggregates_in_dimensions(
+    output_dir: Path,
+) -> List[ValidationResult]:
+    """Check that no dimension blocks contain aggregate function calls."""
+    from tableau_migrate.lookml.agg_utils import _AGG_FUNCTION_RE
+
+    results: List[ValidationResult] = []
+    views_dir = output_dir / "lookml" / "views"
+    if not views_dir.exists():
+        return results
+
+    # (?:\$\{[^}]*\}|[^}])* allows ${field} refs without stopping at their }
+    dim_block_re = re.compile(
+        r"dimension:\s+(\w+)\s*\{((?:\$\{[^}]*\}|[^}])*)\}",
+        re.DOTALL,
+    )
+    sql_line_re = re.compile(r"sql:\s*(.+?);;", re.DOTALL)
+
+    for lkml_file in sorted(views_dir.glob("*.lkml")):
+        content = lkml_file.read_text(errors="replace")
+        for dim_match in dim_block_re.finditer(content):
+            dim_name = dim_match.group(1)
+            block_body = dim_match.group(2)
+            sql_match = sql_line_re.search(block_body)
+            if not sql_match:
+                continue
+            sql_text = sql_match.group(1)
+            agg_hit = _AGG_FUNCTION_RE.search(sql_text)
+            if agg_hit:
+                results.append(ValidationResult(
+                    name=(
+                        f"no_agg_in_dim:"
+                        f"{lkml_file.stem}.{dim_name}"
+                    ),
+                    status="fail",
+                    details=(
+                        f"Aggregate function "
+                        f"'{agg_hit.group(1).upper()}' "
+                        f"found in dimension "
+                        f"'{dim_name}' in "
+                        f"'{lkml_file.name}'."
+                    ),
+                ))
+            else:
+                results.append(ValidationResult(
+                    name=(
+                        f"no_agg_in_dim:"
+                        f"{lkml_file.stem}.{dim_name}"
+                    ),
+                    status="pass",
+                    details=(
+                        f"Dimension '{dim_name}' in "
+                        f"'{lkml_file.name}' has no "
+                        f"aggregate functions."
+                    ),
+                ))
     return results
 
 

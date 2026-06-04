@@ -8,6 +8,7 @@ from pydantic import BaseModel
 
 from tableau_migrate.semantic.models import NormalizedDatasource, NormalizedField
 from tableau_migrate.calculations.translator import translate_formula
+from tableau_migrate.lookml.agg_utils import _has_aggregate_function
 
 # Sentinel patched in tests to detect accidental LLM calls
 _llm_provider = None
@@ -162,6 +163,9 @@ def _render_calculated_field(
 
     role = (field.role or "dimension").lower()
     sql = _tableau_refs_to_lookml(result.sql_candidate)
+
+    if _has_aggregate_function(result.sql_candidate):
+        role = "measure"
 
     if role == "measure":
         lines = [

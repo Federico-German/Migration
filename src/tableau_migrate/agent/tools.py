@@ -16,6 +16,9 @@ from tableau_migrate.ingestion.errors import (
 )
 from tableau_migrate.ingestion.loader import load_workbook
 from tableau_migrate.inventory.extractor import extract_inventory
+from tableau_migrate.lookml.agg_utils import (
+    _AGG_FUNCTION_RE as _AGG_DIM_RE,
+)
 
 _SENSITIVE_KEYS = frozenset({
     "server", "dbname", "password", "token", "secret",
@@ -145,6 +148,26 @@ def validate_lookml_syntax(content: str) -> dict[str, Any]:
     ]
     for t in invalid_types:
         errors.append(f"Unknown LookML type: '{t}'.")
+
+    # Detect aggregate functions inside dimension blocks
+    # (?:\$\{[^}]*\}|[^}])* allows ${field} refs without stopping at their }
+    dim_block_re = re.compile(
+        r"dimension:\s+(\w+)\s*\{((?:\$\{[^}]*\}|[^}])*)\}",
+        re.DOTALL,
+    )
+    sql_line_re = re.compile(r"sql:\s*(.+?);;", re.DOTALL)
+    for dim_m in dim_block_re.finditer(content):
+        dim_name = dim_m.group(1)
+        body = dim_m.group(2)
+        sql_m = sql_line_re.search(body)
+        if sql_m:
+            agg_hit = _AGG_DIM_RE.search(sql_m.group(1))
+            if agg_hit:
+                errors.append(
+                    f"Aggregate function "
+                    f"'{agg_hit.group(1).upper()}' "
+                    f"in dimension '{dim_name}'."
+                )
 
     return {"valid": len(errors) == 0, "errors": errors}
 

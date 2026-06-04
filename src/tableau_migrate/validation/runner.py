@@ -16,6 +16,7 @@ from tableau_migrate.validation.checks import (
     check_risky_items_have_decisions,
     check_llm_decisions_have_audit_records,
     check_no_sensitive_in_reports,
+    check_no_aggregates_in_dimensions,
 )
 
 # Sentinel patched in tests to detect accidental LLM calls
@@ -71,6 +72,7 @@ def run_validation(
         )
     )
     all_results.extend(check_no_sensitive_in_reports(output_dir))
+    all_results.extend(check_no_aggregates_in_dimensions(output_dir))
 
     passed = all(r.status != "fail" for r in all_results)
     report = ValidationReport(passed=passed, checks=all_results)

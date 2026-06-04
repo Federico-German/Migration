@@ -9,6 +9,7 @@ from __future__ import annotations
 from typing import Any, Optional
 
 from tableau_migrate.calculations.translator import translate_formula
+from tableau_migrate.lookml.agg_utils import _has_aggregate_function
 from tableau_migrate.classification.rules import classify_field
 from tableau_migrate.inventory.models import DatasourceInventory
 from tableau_migrate.semantic.models import NormalizedField
@@ -263,6 +264,12 @@ def _build_field_dict(
     """Assemble a single ``FieldSchema``-compatible dict."""
     lookml_type = mapping["lookml_type"]
     needs_review = mapping.get("needs_human_review", False)
+
+    # Override dimension → measure when SQL contains aggregate functions
+    if lookml_type == "dimension" and _has_aggregate_function(sql):
+        lookml_type = "measure"
+        mapping = dict(mapping, lookml_type="measure",
+                       measure_type="number")
 
     # Determine migration risk
     if lookml_type == "unsupported":
