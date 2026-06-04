@@ -6,11 +6,15 @@ The system SHALL expose a CLI named `tableau-migrate` with at least the subcomma
 
 #### Scenario: analyze subcommand
 - **WHEN** the user runs `tableau-migrate analyze <input.twb> --output <dir>`
-- **THEN** the CLI runs the ingestion, inventory, normalization, and semantic-graph stages and writes `inventory.json`, `normalized_semantic_model.json`, and `semantic_graph.json` under `<dir>` without generating LookML
+- **THEN** the CLI invokes the LangGraph agent graph for the ingest and analyze phases only, and writes `inventory.json`, `normalized_semantic_model.json`, `semantic_graph.json`, and report stubs under `<dir>` without generating LookML
+
+#### Scenario: analyze does not import ingestion or semantic modules directly
+- **WHEN** the `analyze` subcommand executes
+- **THEN** it delegates to the agent graph and does NOT directly call `load_workbook`, `extract_inventory`, `normalize_inventory`, or `build_graph` from the ingestion/semantic modules
 
 #### Scenario: migrate subcommand in auto mode
 - **WHEN** the user runs `tableau-migrate migrate <input> --target lookml --mode auto --output <dir>`
-- **THEN** the CLI runs the full pipeline end-to-end without pausing and writes all required artifacts under `<dir>`
+- **THEN** the CLI invokes the LangGraph agent graph for all phases (ingest, analyze, generate, validate) and writes all required artifacts under `<dir>` via `write_run_artifacts()`
 
 #### Scenario: migrate subcommand in assisted mode
 - **WHEN** the user runs `tableau-migrate migrate <input> --target lookml --mode assisted --output <dir>`

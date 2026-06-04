@@ -232,13 +232,24 @@ class TestRenderViewSqlTableName:
 # 5.1  build_deterministic_baseline includes sql_table_name in view dict
 # ---------------------------------------------------------------------------
 
+def _make_normalized_ds(raw_dict):
+    """Normalize a raw datasource dict to NormalizedDatasource."""
+    from tableau_migrate.inventory.models import WorkbookInventory
+    from tableau_migrate.semantic.normalize import normalize_inventory
+    wb = WorkbookInventory.model_validate({
+        "workbook_name": "test",
+        "datasources": [raw_dict],
+    })
+    return normalize_inventory(wb).datasources[0]
+
+
 class TestBaselineSqlTableName:
     """Task 5.1: build_deterministic_baseline includes sql_table_name in view."""
 
     def test_sql_table_name_included_when_db_schema_and_table_present(self):
         from tableau_migrate.agent.baseline import build_deterministic_baseline
 
-        ds_dict = {
+        ds = _make_normalized_ds({
             "name": "orders",
             "caption": "Orders",
             "connection_class": "snowflake",
@@ -248,8 +259,8 @@ class TestBaselineSqlTableName:
             "table_name": "ORDERS",
             "fields": [],
             "calculated_fields": [],
-        }
-        result = build_deterministic_baseline(ds_dict)
+        })
+        result = build_deterministic_baseline(ds)
         view = result["views"][0]
         assert "sql_table_name" in view
         assert view["sql_table_name"] == "PUBLIC.ORDERS"
@@ -257,30 +268,30 @@ class TestBaselineSqlTableName:
     def test_sql_table_name_table_only_when_no_db_schema(self):
         from tableau_migrate.agent.baseline import build_deterministic_baseline
 
-        ds_dict = {
+        ds = _make_normalized_ds({
             "name": "orders",
             "caption": "Orders",
             "db_schema": None,
             "table_name": "ORDERS",
             "fields": [],
             "calculated_fields": [],
-        }
-        result = build_deterministic_baseline(ds_dict)
+        })
+        result = build_deterministic_baseline(ds)
         view = result["views"][0]
         assert view["sql_table_name"] == "ORDERS"
 
     def test_sql_table_name_falls_back_to_name_when_no_metadata(self):
         from tableau_migrate.agent.baseline import build_deterministic_baseline
 
-        ds_dict = {
+        ds = _make_normalized_ds({
             "name": "superstore",
             "caption": "Sample Superstore",
             "db_schema": None,
             "table_name": None,
             "fields": [],
             "calculated_fields": [],
-        }
-        result = build_deterministic_baseline(ds_dict)
+        })
+        result = build_deterministic_baseline(ds)
         view = result["views"][0]
         assert "sql_table_name" in view
         assert view["sql_table_name"] == "sample_superstore"

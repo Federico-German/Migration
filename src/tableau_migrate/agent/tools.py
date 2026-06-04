@@ -30,8 +30,6 @@ _FIELD_REF_RE = re.compile(r"\$\{(?!TABLE\b)([a-zA-Z_][a-zA-Z0-9_]*)\}")
 _LOOKML_BRACE_RE = re.compile(r"[{}]")
 _LOOKML_REQUIRED_DOUBLE_SEMICOLON = re.compile(r"sql\s*:[^;]+(?<!\s);(?!;)")
 
-_semantic_model_store: dict[str, Any] = {}
-
 
 def read_twb_file(path: str) -> dict[str, Any]:
     """Parse a Tableau .twb or .twbx file and return the raw inventory.
@@ -190,25 +188,3 @@ def check_field_references(
     known_set = set(known_fields)
     unresolved = [r for r in refs if r not in known_set]
     return {"valid": len(unresolved) == 0, "unresolved": unresolved}
-
-
-def read_semantic_model() -> dict[str, Any]:
-    """Read the current enriched semantic model from the in-process store.
-
-    Returns:
-        The current semantic model dict, or {} if not yet set.
-    """
-    return _semantic_model_store.get("model", {})
-
-
-def update_semantic_model(model: dict[str, Any]) -> dict[str, Any]:
-    """Write the enriched semantic model to the in-process store.
-
-    Args:
-        model: The enriched semantic model dict from the analyze phase.
-
-    Returns:
-        {"success": True}
-    """
-    _semantic_model_store["model"] = model
-    return {"success": True}

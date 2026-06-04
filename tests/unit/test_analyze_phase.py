@@ -54,6 +54,38 @@ def _mock_llm(enriched_model=None):
     return llm
 
 
+def _make_normalized_model_json(ds_name="Sample - Superstore"):
+    """Build a minimal NormalizedWorkbook JSON for test state."""
+    from tableau_migrate.inventory.models import WorkbookInventory
+    from tableau_migrate.semantic.normalize import normalize_inventory
+
+    wb = WorkbookInventory(
+        workbook_name="test",
+        datasources=[
+            {
+                "name": ds_name,
+                "caption": ds_name,
+                "fields": [
+                    {"name": "[Order ID]", "datatype": "string",
+                     "role": "dimension"},
+                    {"name": "[Sales]", "datatype": "real",
+                     "role": "measure"},
+                ],
+                "calculated_fields": [
+                    {
+                        "name": "[Profit Ratio]",
+                        "formula": "SUM([Profit]) / SUM([Sales])",
+                        "datatype": "real",
+                        "role": "measure",
+                    }
+                ],
+            }
+        ],
+    )
+    normalized = normalize_inventory(wb)
+    return normalized.model_dump_json()
+
+
 def _make_state(**overrides):
     base = {
         "input_path": "/fake/workbook.twb",
@@ -83,6 +115,8 @@ def _make_state(**overrides):
             "worksheets": [],
             "warnings": [],
         },
+        "normalized_model": _make_normalized_model_json(),
+        "semantic_graph_json": "",
         "semantic_model": {},
         "reasoning_log": [],
         "migration_plan": {},
@@ -128,14 +162,27 @@ class TestAnalyzePhaseRiskAssessment:
 
     def test_table_calc_marked_unsupported(self):
         state = _make_state(config={"llm": _mock_llm()})
-        state["raw_inventory"]["datasources"][0]["calculated_fields"] = [
-            {
-                "name": "[Running Total]",
-                "formula": "RUNNING_TOTAL(SUM([Sales]))",
-                "datatype": "real",
-                "role": "measure",
-            }
-        ]
+
+        from tableau_migrate.inventory.models import WorkbookInventory
+        from tableau_migrate.semantic.normalize import normalize_inventory
+        wb = WorkbookInventory.model_validate({
+            "workbook_name": "test",
+            "datasources": [{
+                "name": "Sample - Superstore",
+                "caption": "Sample - Superstore",
+                "fields": [
+                    {"name": "[Sales]", "datatype": "real",
+                     "role": "measure"},
+                ],
+                "calculated_fields": [{
+                    "name": "[Running Total]",
+                    "formula": "RUNNING_TOTAL(SUM([Sales]))",
+                    "datatype": "real",
+                    "role": "measure",
+                }],
+            }],
+        })
+        state["normalized_model"] = normalize_inventory(wb).model_dump_json()
         result = run_analyze_phase(state)
         model = result["semantic_model"]
         fields = (
@@ -165,15 +212,26 @@ class TestAnalyzePhaseRiskAssessment:
         enriched = EnrichedSemanticModel(
             views=[view], relationships=[], warnings=[]
         )
-        state = _make_state(config={"llm": _mock_llm(enriched)})
-        state["raw_inventory"]["datasources"][0]["calculated_fields"] = [
-            {
-                "name": "[Customer LOD]",
-                "formula": "{ FIXED [Customer ID] : SUM([Sales]) }",
-                "datatype": "real",
-                "role": "measure",
-            }
-        ]
+        from tableau_migrate.inventory.models import WorkbookInventory
+        from tableau_migrate.semantic.normalize import normalize_inventory
+        wb = WorkbookInventory.model_validate({
+            "workbook_name": "test",
+            "datasources": [{
+                "name": "Sample - Superstore",
+                "caption": "Sample - Superstore",
+                "fields": [],
+                "calculated_fields": [{
+                    "name": "[Customer LOD]",
+                    "formula": "{ FIXED [Customer ID] : SUM([Sales]) }",
+                    "datatype": "real",
+                    "role": "measure",
+                }],
+            }],
+        })
+        state = _make_state(
+            config={"llm": _mock_llm(enriched)},
+            normalized_model=normalize_inventory(wb).model_dump_json(),
+        )
         result = run_analyze_phase(state)
         assert "semantic_model" in result
 
@@ -498,3 +556,27 @@ class TestAnalyzePhaseEnrichment:
         total = sum(len(v["fields"]) for v in views)
         # At least the 3 fields from fixture
         assert total >= 3
+
+
+class TestAnalyzePhaseNormalizedInput:
+    """Task 3.4: analyze with normalized_model produces same field count."""
+
+    def test_field_count_matches_normalized_input(self):
+        state = _make_state()
+        result = run_analyze_phase(state)
+        views = result["semantic_model"].get("views", [])
+        total = sum(len(v.get("fields", [])) for v in views)
+        assert total >= 3
+
+    def test_view_name_derived_from_normalized_datasource(self):
+        state = _make_state()
+        result = run_analyze_phase(state)
+        views = result["semantic_model"].get("views", [])
+        assert len(views) >= 1
+        view_names = [v.get("name") for v in views]
+        assert any(n for n in view_names if n)
+
+    def test_analyze_with_empty_normalized_model_falls_back(self):
+        state = _make_state(normalized_model="")
+        result = run_analyze_phase(state)
+        assert "semantic_model" in result

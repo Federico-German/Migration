@@ -44,6 +44,48 @@ class TestMigrationStateFields:
         annotations = MigrationState.__annotations__
         assert "messages" in annotations
 
+    def test_normalized_model_field_exists(self):
+        annotations = MigrationState.__annotations__
+        assert "normalized_model" in annotations
+
+    def test_semantic_graph_json_field_exists(self):
+        annotations = MigrationState.__annotations__
+        assert "semantic_graph_json" in annotations
+
+    def test_normalized_model_accepts_string(self):
+        state: MigrationState = {
+            "input_path": "/path/to/workbook.twb",
+            "output_dir": "/path/to/output",
+            "mode": "auto",
+            "config": {},
+            "raw_inventory": {},
+            "normalized_model": '{"datasources": []}',
+            "semantic_graph_json": '{"nodes": [], "edges": []}',
+            "semantic_model": {},
+            "reasoning_log": [],
+            "migration_plan": {},
+            "generated_artifacts": {},
+            "validation_results": [],
+            "needs_refinement": False,
+            "refinement_feedback": "",
+            "refinement_count": 0,
+            "pending_human_decisions": [],
+            "human_responses": [],
+            "messages": [],
+        }
+        assert state["normalized_model"] == '{"datasources": []}'
+        assert state["semantic_graph_json"] == '{"nodes": [], "edges": []}'
+
+    def test_normalized_model_is_str_type(self):
+        from typing import get_type_hints
+        hints = get_type_hints(MigrationState)
+        assert hints["normalized_model"] is str
+
+    def test_semantic_graph_json_is_str_type(self):
+        from typing import get_type_hints
+        hints = get_type_hints(MigrationState)
+        assert hints["semantic_graph_json"] is str
+
 
 class TestReasoningLogReducer:
     """Verify reasoning_log uses an append-only list reducer."""

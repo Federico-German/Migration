@@ -4,9 +4,7 @@ from pathlib import Path
 
 from tableau_migrate.agent.tools import (
     check_field_references,
-    read_semantic_model,
     read_twb_file,
-    update_semantic_model,
     validate_lookml_syntax,
     write_lookml_file,
 )
@@ -146,26 +144,3 @@ class TestCheckFieldReferences:
         known_fields = ["total_sales", "order_count"]
         result = check_field_references(content, known_fields)
         assert result["valid"] is True
-
-
-class TestSemanticModelTools:
-    """Tests for read_semantic_model and update_semantic_model tools."""
-
-    def test_update_then_read(self):
-        model = {"views": [{"name": "orders"}]}
-        update_result = update_semantic_model(model)
-        assert update_result["success"] is True
-
-        read_result = read_semantic_model()
-        assert read_result == model
-
-    def test_read_empty_model_returns_dict(self):
-        update_semantic_model({})
-        result = read_semantic_model()
-        assert isinstance(result, dict)
-
-    def test_update_replaces_previous_model(self):
-        update_semantic_model({"views": [{"name": "old_view"}]})
-        update_semantic_model({"views": [{"name": "new_view"}]})
-        result = read_semantic_model()
-        assert result["views"][0]["name"] == "new_view"

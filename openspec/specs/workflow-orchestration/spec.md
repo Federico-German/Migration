@@ -2,11 +2,23 @@
 
 ### Requirement: Provide a LangGraph-compatible workflow with explicit nodes
 
-The system SHALL implement a LangGraph `StateGraph` with four phase nodes: `ingest`, `analyze`, `generate`, and `validate`. The `ingest` phase reuses existing `load_workbook()` and `extract_inventory()` logic. The `analyze`, `generate`, and `validate` phases are LLM-driven using the ReAct pattern with tool-calling. A conditional edge from `validate` routes back to `generate` on failure (bounded to 2 retries).
+The system SHALL implement a LangGraph `StateGraph` with four phase nodes: `ingest`, `analyze`, `generate`, and `validate`. The `ingest` phase reuses existing `load_workbook()` and `extract_inventory()` logic AND additionally calls `normalize_inventory()` and `build_graph()` (semantic) to produce normalized output and a semantic graph. The `analyze`, `generate`, and `validate` phases are LLM-driven using the ReAct pattern with tool-calling. A conditional edge from `validate` routes back to `generate` on failure (bounded to 2 retries). A conditional edge from `analyze` routes to END when `stop_after` is set to `"analyze"`.
 
 #### Scenario: Phases execute in order
-- **WHEN** the workflow runs on a valid input
+- **WHEN** the workflow runs on a valid input with no `stop_after` set
 - **THEN** phases execute in order: ingest → analyze → generate → validate
+
+#### Scenario: Ingest produces normalized model and semantic graph
+- **WHEN** the ingest phase completes on a valid workbook
+- **THEN** `raw_inventory`, `normalized_model` (JSON string), and `semantic_graph_json` (JSON string) are all populated in state
+
+#### Scenario: Analyze consumes normalized datasources
+- **WHEN** the analyze phase runs
+- **THEN** it deserializes `normalized_model` from state and passes each `NormalizedDatasource` to the deterministic baseline builder
+
+#### Scenario: Early stop after analyze
+- **WHEN** `state["config"]["stop_after"]` is `"analyze"`
+- **THEN** the graph routes from analyze to END, skipping generate and validate
 
 #### Scenario: Validation feedback loop
 - **WHEN** the validate phase detects issues in generated LookML
@@ -38,7 +50,7 @@ The system SHALL run all phases to completion in auto mode without interrupting 
 
 ### Requirement: Workflow state schema
 
-The system SHALL use a `TypedDict`-based `MigrationState` as the shared state, replacing the Pydantic `WorkflowState`. The state SHALL include: `input_path`, `output_dir`, `mode`, `config`, `raw_inventory`, `semantic_model`, `reasoning_log`, `migration_plan`, `generated_artifacts`, `validation_results`, `needs_refinement`, `refinement_feedback`, `pending_human_decisions`, `human_responses`, and `messages`.
+The system SHALL use a `TypedDict`-based `MigrationState` as the shared state, replacing the Pydantic `WorkflowState`. The state SHALL include: `input_path`, `output_dir`, `mode`, `config`, `raw_inventory`, `normalized_model`, `semantic_graph_json`, `semantic_model`, `reasoning_log`, `migration_plan`, `generated_artifacts`, `validation_results`, `needs_refinement`, `refinement_feedback`, `pending_human_decisions`, `human_responses`, and `messages`.
 
 #### Scenario: State carries data between phases
 - **WHEN** the ingest phase populates `raw_inventory`

@@ -172,9 +172,20 @@ class TestRendererNonAggDimensionStays:
 # ---------------------------------------------------------------------------
 
 
+def _make_normalized_ds(raw_dict):
+    """Normalize a raw datasource dict to NormalizedDatasource."""
+    from tableau_migrate.inventory.models import WorkbookInventory
+    from tableau_migrate.semantic.normalize import normalize_inventory
+    wb = WorkbookInventory.model_validate({
+        "workbook_name": "test",
+        "datasources": [raw_dict],
+    })
+    return normalize_inventory(wb).datasources[0]
+
+
 def _ds_with_calc_dimension_aggregate():
     """Datasource with a calculated_dimension whose SQL has SUM."""
-    return {
+    return _make_normalized_ds({
         "name": "TestDS",
         "caption": "Test Data Source",
         "connection_class": "postgres",
@@ -186,7 +197,7 @@ def _ds_with_calc_dimension_aggregate():
             "role": "dimension",
             "referenced_fields": ["[Profit]", "[Sales]"],
         }],
-    }
+    })
 
 
 class TestBaselineAggDimensionOverride:
@@ -214,7 +225,7 @@ class TestBaselineAggDimensionOverride:
         from tableau_migrate.agent.baseline import (
             build_deterministic_baseline,
         )
-        ds = {
+        ds = _make_normalized_ds({
             "name": "TestDS",
             "caption": "Test",
             "connection_class": "postgres",
@@ -228,7 +239,7 @@ class TestBaselineAggDimensionOverride:
                     "[Profit]", "[Quantity]",
                 ],
             }],
-        }
+        })
         result = build_deterministic_baseline(ds)
         f = result["views"][0]["fields"][0]
         assert f["lookml_type"] == "dimension"

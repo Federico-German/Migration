@@ -51,6 +51,8 @@ class MigrationState(TypedDict):
 
     # Ingestion output (deterministic)
     raw_inventory: dict[str, Any]
+    normalized_model: str
+    semantic_graph_json: str
 
     # Analyze output (LLM-driven)
     semantic_model: dict[str, Any]

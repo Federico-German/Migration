@@ -5,6 +5,38 @@ from tableau_migrate.agent.graph import build_graph, MAX_REFINEMENT_RETRIES
 from tableau_migrate.agent.state import MigrationState
 
 
+class TestStopAfterConditionalEdge:
+    """stop_after='analyze' routes to END; absent stop_after routes to generate."""
+
+    def test_stop_after_analyze_routes_to_end(self):
+        from tableau_migrate.agent.graph import should_stop_after
+
+        state = {"config": {"stop_after": "analyze"}}
+        result = should_stop_after(state)
+        assert result == "end"
+
+    def test_no_stop_after_routes_to_generate(self):
+        from tableau_migrate.agent.graph import should_stop_after
+
+        state = {"config": {}}
+        result = should_stop_after(state)
+        assert result == "generate"
+
+    def test_missing_config_routes_to_generate(self):
+        from tableau_migrate.agent.graph import should_stop_after
+
+        state = {}
+        result = should_stop_after(state)
+        assert result == "generate"
+
+    def test_stop_after_other_value_routes_to_generate(self):
+        from tableau_migrate.agent.graph import should_stop_after
+
+        state = {"config": {"stop_after": "generate"}}
+        result = should_stop_after(state)
+        assert result == "generate"
+
+
 class TestGraphConstruction:
     """Graph has four phase nodes with correct edges."""
 
@@ -25,62 +57,118 @@ class TestGraphConstruction:
         assert MAX_REFINEMENT_RETRIES <= 5
 
 
+def _make_ingest_state(**overrides) -> dict:
+    """Helper: minimal state dict for ingest phase tests."""
+    base = {
+        "input_path": "/fake/workbook.twb",
+        "output_dir": "/fake/output",
+        "mode": "auto",
+        "config": {},
+        "raw_inventory": {},
+        "normalized_model": "",
+        "semantic_graph_json": "",
+        "semantic_model": {},
+        "reasoning_log": [],
+        "migration_plan": {},
+        "generated_artifacts": {},
+        "validation_results": [],
+        "needs_refinement": False,
+        "refinement_feedback": "",
+        "refinement_count": 0,
+        "pending_human_decisions": [],
+        "human_responses": [],
+        "messages": [],
+    }
+    base.update(overrides)
+    return base
+
+
+_FAKE_INVENTORY = {
+    "datasources": [{"name": "Orders", "fields": [], "calculated_fields": []}],
+    "worksheets": [],
+    "warnings": [],
+    "workbook_name": "fake",
+}
+
+
 class TestIngestPhase:
     """Ingest phase calls read_twb_file and populates raw_inventory."""
 
     def test_ingest_populates_raw_inventory(self):
         from tableau_migrate.agent.phases import run_ingest_phase
 
-        state: MigrationState = {
-            "input_path": "/fake/workbook.twb",
-            "output_dir": "/fake/output",
-            "mode": "auto",
-            "config": {},
-            "raw_inventory": {},
-            "semantic_model": {},
-            "reasoning_log": [],
-            "migration_plan": {},
-            "generated_artifacts": {},
-            "validation_results": [],
-            "needs_refinement": False,
-            "refinement_feedback": "",
-            "refinement_count": 0,
-            "pending_human_decisions": [],
-            "human_responses": [],
-            "messages": [],
-        }
-
+        state = _make_ingest_state()
         with patch(
             "tableau_migrate.agent.phases.read_twb_file",
-            return_value={"datasources": [], "worksheets": [], "warnings": []},
+            return_value=_FAKE_INVENTORY,
         ):
             result = run_ingest_phase(state)
 
         assert "raw_inventory" in result
         assert "datasources" in result["raw_inventory"]
 
+    def test_ingest_returns_normalized_model_json(self):
+        from tableau_migrate.agent.phases import run_ingest_phase
+        import json
+
+        state = _make_ingest_state()
+        with patch(
+            "tableau_migrate.agent.phases.read_twb_file",
+            return_value=_FAKE_INVENTORY,
+        ):
+            result = run_ingest_phase(state)
+
+        assert "normalized_model" in result
+        assert isinstance(result["normalized_model"], str)
+        parsed = json.loads(result["normalized_model"])
+        assert "datasources" in parsed
+
+    def test_ingest_returns_semantic_graph_json(self):
+        from tableau_migrate.agent.phases import run_ingest_phase
+        import json
+
+        state = _make_ingest_state()
+        with patch(
+            "tableau_migrate.agent.phases.read_twb_file",
+            return_value=_FAKE_INVENTORY,
+        ):
+            result = run_ingest_phase(state)
+
+        assert "semantic_graph_json" in result
+        assert isinstance(result["semantic_graph_json"], str)
+        parsed = json.loads(result["semantic_graph_json"])
+        assert "nodes" in parsed
+        assert "edges" in parsed
+
+    def test_ingest_normalized_datasource_count_matches_raw(self):
+        from tableau_migrate.agent.phases import run_ingest_phase
+        import json
+
+        fake_inv = {
+            "datasources": [
+                {"name": "DS1", "fields": [], "calculated_fields": []},
+                {"name": "DS2", "fields": [], "calculated_fields": []},
+            ],
+            "worksheets": [],
+            "warnings": [],
+            "workbook_name": "multi_ds",
+        }
+        state = _make_ingest_state()
+        with patch(
+            "tableau_migrate.agent.phases.read_twb_file",
+            return_value=fake_inv,
+        ):
+            result = run_ingest_phase(state)
+
+        raw_count = len(result["raw_inventory"]["datasources"])
+        norm = json.loads(result["normalized_model"])
+        norm_count = len(norm["datasources"])
+        assert raw_count == norm_count
+
     def test_ingest_error_stored_in_inventory(self):
         from tableau_migrate.agent.phases import run_ingest_phase
 
-        state: MigrationState = {
-            "input_path": "/nonexistent/workbook.twb",
-            "output_dir": "/fake/output",
-            "mode": "auto",
-            "config": {},
-            "raw_inventory": {},
-            "semantic_model": {},
-            "reasoning_log": [],
-            "migration_plan": {},
-            "generated_artifacts": {},
-            "validation_results": [],
-            "needs_refinement": False,
-            "refinement_feedback": "",
-            "refinement_count": 0,
-            "pending_human_decisions": [],
-            "human_responses": [],
-            "messages": [],
-        }
-
+        state = _make_ingest_state(input_path="/nonexistent/workbook.twb")
         with patch(
             "tableau_migrate.agent.phases.read_twb_file",
             return_value={"error": "File not found"},

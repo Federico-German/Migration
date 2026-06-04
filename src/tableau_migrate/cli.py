@@ -13,6 +13,11 @@ from dotenv import load_dotenv
 
 from tableau_migrate.agent.graph import build_graph
 from tableau_migrate.agent.logging import RunLogger
+from tableau_migrate.decisions.engine import UnsupportedFeatureEntry
+from tableau_migrate.reporting.writers import (
+    MigrationRunResult,
+    write_run_artifacts,
+)
 from tableau_migrate.validation.runner import run_validation
 
 load_dotenv()
@@ -40,6 +45,68 @@ def _load_config(config_path: Optional[Path]) -> dict:
         return yaml.safe_load(f) or {}
 
 
+def build_result(
+    final_state: dict[str, Any],
+    output_dir: Path,
+) -> MigrationRunResult:
+    """Construct a MigrationRunResult from the final graph state.
+
+    Maps state fields to MigrationRunResult attributes so that
+    write_run_artifacts can produce all required output files.
+
+    Args:
+        final_state: The dict returned by graph.invoke.
+        output_dir: Destination directory for artifact writing.
+
+    Returns:
+        A MigrationRunResult ready for write_run_artifacts.
+    """
+    semantic_model = final_state.get("semantic_model") or {}
+    views = semantic_model.get("views", [])
+    all_fields = [
+        f for view in views for f in view.get("fields", [])
+    ]
+    field_mappings = [
+        {
+            "tableau_name": f.get("original_name", ""),
+            "normalized_name": f.get("name", ""),
+            "target_lookml_object": f.get("lookml_type", ""),
+            "classification": f.get("lookml_type", ""),
+            "confidence": f.get("confidence", 0.0),
+            "status": (
+                "unsupported"
+                if f.get("lookml_type") == "unsupported"
+                else "mapped"
+            ),
+        }
+        for f in all_fields
+    ]
+    unsupported_features = [
+        UnsupportedFeatureEntry(
+            feature_type=f.get("migration_risk", "unsupported"),
+            source_object_id=f.get("original_name") or f.get("name", ""),
+            reason=f.get("formula", "Unsupported Tableau feature"),
+            recommended_next_action="Manual migration required.",
+        )
+        for f in all_fields
+        if f.get("lookml_type") == "unsupported"
+    ]
+    return MigrationRunResult(
+        output_dir=output_dir,
+        field_mappings=field_mappings,
+        unsupported_features=unsupported_features,
+        inventory_json=json.dumps(
+            final_state.get("raw_inventory") or {}
+        ),
+        normalized_model_json=(
+            final_state.get("normalized_model") or ""
+        ),
+        semantic_graph_json=(
+            final_state.get("semantic_graph_json") or ""
+        ),
+    )
+
+
 @app.command()
 def analyze(
     input_file: Path = typer.Argument(..., help="Path to .twb or .twbx"),
@@ -50,28 +117,31 @@ def analyze(
     output.mkdir(parents=True, exist_ok=True)
     cfg = _load_config(config)  # noqa: F841
 
+    initial_state: dict[str, Any] = {
+        "input_path": str(input_file),
+        "output_dir": str(output),
+        "mode": "auto",
+        "config": {"stop_after": "analyze"},
+        "raw_inventory": {},
+        "normalized_model": "",
+        "semantic_graph_json": "",
+        "semantic_model": {},
+        "reasoning_log": [],
+        "generated_artifacts": {},
+        "migration_plan": {},
+        "validation_results": [],
+        "needs_refinement": False,
+        "refinement_feedback": "",
+        "refinement_count": 0,
+        "pending_human_decisions": [],
+        "human_responses": [],
+        "messages": [],
+    }
+
     try:
-        from tableau_migrate.ingestion.loader import load_workbook
-        from tableau_migrate.inventory.extractor import extract_inventory
-        from tableau_migrate.semantic.normalize import normalize_inventory
-        from tableau_migrate.semantic.graph import build_graph
-
-        doc = load_workbook(input_file)
-        inv = extract_inventory(doc)
-        normalized = normalize_inventory(inv)
-        graph = build_graph(normalized)
-
-        (output / "inventory.json").write_text(
-            json.dumps(
-                {"workbook_name": getattr(inv, "workbook_name", "")}
-            )
-        )
-        (output / "normalized_semantic_model.json").write_text(
-            normalized.model_dump_json()
-        )
-        (output / "semantic_graph.json").write_text(
-            graph.to_json()
-        )
+        graph = build_graph()
+        final_state = graph.invoke(initial_state)
+        write_run_artifacts(build_result(final_state, output))
     except Exception as exc:
         typer.echo(f"Error during analysis: {exc}", err=True)
         raise typer.Exit(code=EXIT_INGESTION_ERROR)
@@ -187,6 +257,8 @@ def migrate(
         "mode": cfg.get("mode", mode),
         "config": {"run_logger": run_logger},
         "raw_inventory": {},
+        "normalized_model": "",
+        "semantic_graph_json": "",
         "semantic_model": {},
         "reasoning_log": [],
         "generated_artifacts": {},
@@ -207,6 +279,7 @@ def migrate(
         typer.echo(f"Migration failed: {exc}", err=True)
         raise typer.Exit(code=EXIT_INGESTION_ERROR)
 
+    write_run_artifacts(build_result(final_state, output))
     _emit_run_end(run_logger, final_state, t_start)
 
 

@@ -175,14 +175,23 @@ class TestRehydrateDatasource:
 
 
 def _ds_with_fields(fields, calc_fields=None):
-    """Helper: build a datasource dict with given fields."""
-    return {
+    """Helper: build a NormalizedDatasource from raw field dicts."""
+    from tableau_migrate.inventory.models import WorkbookInventory
+    from tableau_migrate.semantic.normalize import normalize_inventory
+
+    raw_ds = {
         "name": "TestDS",
         "caption": "Test Data Source",
         "connection_class": "postgres",
         "fields": fields,
         "calculated_fields": calc_fields or [],
     }
+    wb = WorkbookInventory.model_validate({
+        "workbook_name": "test",
+        "datasources": [raw_ds],
+    })
+    normalized = normalize_inventory(wb)
+    return normalized.datasources[0]
 
 
 class TestBaselinePlainFields:
@@ -368,7 +377,115 @@ class TestBaselineMixedDatasource:
              "role": "dimension"},
         ])
         result = build_deterministic_baseline(ds)
-        assert result["views"][0]["source_datasource"] == "TestDS"
+        assert result["views"][0]["source_datasource"] == "Test Data Source"
+
+
+class TestBaselineAcceptsNormalizedDatasource:
+    """Task 3.1: build_deterministic_baseline accepts NormalizedDatasource."""
+
+    def _make_normalized_ds(self, fields=None, **overrides):
+        from tableau_migrate.semantic.models import (
+            NormalizedDatasource,
+            NormalizedField,
+        )
+        from tableau_migrate.semantic.normalize import generate_id
+        ds_id = generate_id("datasource", "test_ds")
+        norm_fields = []
+        for f in (fields or []):
+            fid = generate_id("field", f["name"], ds_id)
+            norm_fields.append(NormalizedField(
+                id=fid,
+                name=f["name"],
+                label=f.get("label", f["name"]),
+                datatype=f.get("datatype"),
+                role=f.get("role"),
+                formula=f.get("formula"),
+                referenced_fields=f.get("referenced_fields", []),
+            ))
+        base = dict(
+            id=ds_id,
+            name="test_ds",
+            label="Test DS",
+            fields=norm_fields,
+        )
+        base.update(overrides)
+        return NormalizedDatasource(**base)
+
+    def test_accepts_normalized_datasource_instance(self):
+        from tableau_migrate.agent.baseline import build_deterministic_baseline
+
+        ds = self._make_normalized_ds(fields=[
+            {"name": "order_id", "label": "Order ID",
+             "datatype": "string", "role": "dimension"},
+        ])
+        result = build_deterministic_baseline(ds)
+        assert "views" in result
+        assert len(result["views"]) == 1
+
+    def test_stable_normalized_names_preserved(self):
+        from tableau_migrate.agent.baseline import build_deterministic_baseline
+
+        ds = self._make_normalized_ds(fields=[
+            {"name": "order_id", "label": "Order ID",
+             "datatype": "string", "role": "dimension"},
+            {"name": "total_sales", "label": "Total Sales",
+             "datatype": "real", "role": "measure"},
+        ])
+        result = build_deterministic_baseline(ds)
+        fields = result["views"][0]["fields"]
+        names = [f["name"] for f in fields]
+        assert "order_id" in names
+        assert "total_sales" in names
+
+    def test_correct_field_count(self):
+        from tableau_migrate.agent.baseline import build_deterministic_baseline
+
+        ds = self._make_normalized_ds(fields=[
+            {"name": "city", "datatype": "string", "role": "dimension"},
+            {"name": "sales", "datatype": "real", "role": "measure"},
+            {"name": "order_date", "datatype": "date", "role": "dimension"},
+        ])
+        result = build_deterministic_baseline(ds)
+        assert len(result["views"][0]["fields"]) == 3
+
+    def test_no_re_normalization_occurs(self):
+        from tableau_migrate.agent.baseline import build_deterministic_baseline
+
+        ds = self._make_normalized_ds(fields=[
+            {"name": "already_snake_case", "label": "Already Snake Case",
+             "datatype": "string", "role": "dimension"},
+        ])
+        result = build_deterministic_baseline(ds)
+        f = result["views"][0]["fields"][0]
+        assert f["name"] == "already_snake_case"
+
+    def test_validates_as_enriched_semantic_model(self):
+        from tableau_migrate.agent.baseline import build_deterministic_baseline
+        from tableau_migrate.agent.schemas import EnrichedSemanticModel
+
+        ds = self._make_normalized_ds(fields=[
+            {"name": "city", "datatype": "string", "role": "dimension"},
+            {"name": "profit_ratio", "label": "Profit Ratio",
+             "datatype": "real", "role": "measure",
+             "formula": "SUM([Profit]) / SUM([Sales])"},
+        ])
+        result = build_deterministic_baseline(ds)
+        model = EnrichedSemanticModel(**result)
+        assert len(model.views) == 1
+        assert len(model.views[0].fields) == 2
+
+    def test_calculated_field_with_formula(self):
+        from tableau_migrate.agent.baseline import build_deterministic_baseline
+
+        ds = self._make_normalized_ds(fields=[
+            {"name": "profit_ratio", "label": "Profit Ratio",
+             "datatype": "real", "role": "measure",
+             "formula": "SUM([Profit]) / SUM([Sales])"},
+        ])
+        result = build_deterministic_baseline(ds)
+        f = result["views"][0]["fields"][0]
+        assert f["formula"] == "SUM([Profit]) / SUM([Sales])"
+        assert f["sql"] is not None
 
 
 class TestBaselineNoLlmCalls:

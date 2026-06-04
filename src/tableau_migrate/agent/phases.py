@@ -25,6 +25,10 @@ from tableau_migrate.agent.tools import (
     read_twb_file,
     validate_lookml_syntax,
 )
+from tableau_migrate.inventory.models import WorkbookInventory
+from tableau_migrate.semantic.graph import build_graph as build_semantic_graph
+from tableau_migrate.semantic.models import NormalizedWorkbook
+from tableau_migrate.semantic.normalize import normalize_inventory
 
 logger = logging.getLogger(__name__)
 
@@ -107,6 +111,23 @@ def run_ingest_phase(state: dict[str, Any]) -> dict[str, Any]:
     path = state.get("input_path", "")
     inventory = read_twb_file(path)
 
+    normalized_model_json = ""
+    semantic_graph_json = ""
+    if not inventory.get("error"):
+        try:
+            wb_inventory = WorkbookInventory.model_validate(inventory)
+            normalized = normalize_inventory(wb_inventory)
+            sem_graph = build_semantic_graph(normalized)
+            normalized_model_json = normalized.model_dump_json()
+            semantic_graph_json = sem_graph.to_json()
+        except Exception as exc:
+            logger_obj = state.get("config", {}).get("run_logger")
+            if logger_obj:
+                logger_obj.emit({
+                    "event": "ingest_normalization_error",
+                    "error": str(exc),
+                })
+
     duration_ms = int((time.perf_counter() - t0) * 1000)
     if logger:
         logger.emit({
@@ -114,7 +135,11 @@ def run_ingest_phase(state: dict[str, Any]) -> dict[str, Any]:
             "phase": "ingest",
             "duration_ms": duration_ms,
         })
-    return {"raw_inventory": inventory}
+    return {
+        "raw_inventory": inventory,
+        "normalized_model": normalized_model_json,
+        "semantic_graph_json": semantic_graph_json,
+    }
 
 
 def run_analyze_phase(state: dict[str, Any]) -> dict[str, Any]:
@@ -138,8 +163,30 @@ def run_analyze_phase(state: dict[str, Any]) -> dict[str, Any]:
         run_logger.emit({"event": "phase_start", "phase": "analyze"})
 
     llm = state.get("config", {}).get("llm") or build_chat_model()
-    raw_inventory: dict[str, Any] = state.get("raw_inventory", {})
-    datasources: list[dict] = raw_inventory.get("datasources", [])
+
+    # Prefer normalized_model from ingest phase; fall back to raw_inventory
+    normalized_model_json: str = state.get("normalized_model", "")
+    datasources_iter: list[Any] = []
+    use_normalized = False
+
+    if normalized_model_json:
+        try:
+            normalized_wb = NormalizedWorkbook.model_validate_json(
+                normalized_model_json
+            )
+            datasources_iter = list(normalized_wb.datasources)
+            use_normalized = True
+        except Exception:
+            pass
+
+    if not use_normalized:
+        raw_inventory: dict[str, Any] = state.get("raw_inventory", {})
+        try:
+            wb_inv = WorkbookInventory.model_validate(raw_inventory)
+            normalized_wb = normalize_inventory(wb_inv)
+            datasources_iter = list(normalized_wb.datasources)
+        except Exception:
+            datasources_iter = []
 
     system_prompt = get_system_prompt("analyze")
     reasoning_log: list[dict] = []
@@ -147,8 +194,8 @@ def run_analyze_phase(state: dict[str, Any]) -> dict[str, Any]:
     all_relationships: list[dict] = []
     all_warnings: list[str] = []
 
-    for ds in datasources:
-        ds_name = ds.get("name", "unknown")
+    for ds in datasources_iter:
+        ds_name = ds.name
 
         # 1. Build deterministic baseline — always succeeds
         baseline = build_deterministic_baseline(ds)

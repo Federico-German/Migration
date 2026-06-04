@@ -23,6 +23,20 @@ from tableau_migrate.agent.state import MigrationState
 MAX_REFINEMENT_RETRIES: int = 2
 
 
+def should_stop_after(
+    state: dict[str, Any],
+) -> Literal["generate", "end"]:
+    """Conditional edge function from analyze node.
+
+    Routes to END when ``state["config"]["stop_after"]`` is ``"analyze"``.
+    Routes to generate otherwise (normal full-pipeline execution).
+    """
+    stop_after = state.get("config", {}).get("stop_after")
+    if stop_after == "analyze":
+        return "end"
+    return "generate"
+
+
 def should_refine(
     state: dict[str, Any],
 ) -> Literal["generate", "done"]:
@@ -62,7 +76,11 @@ def build_graph(
 
     graph.set_entry_point("ingest")
     graph.add_edge("ingest", "analyze")
-    graph.add_edge("analyze", "generate")
+    graph.add_conditional_edges(
+        "analyze",
+        should_stop_after,
+        {"generate": "generate", "end": END},
+    )
     graph.add_edge("generate", "validate")
 
     graph.add_conditional_edges(

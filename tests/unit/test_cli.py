@@ -1,4 +1,5 @@
 """Tests for the CLI (tasks 15.1-15.8), updated for LangGraph runner."""
+from pathlib import Path
 from unittest.mock import MagicMock
 
 import pytest
@@ -19,6 +20,10 @@ def _make_fake_graph():
         "validation_results": [],
         "generated_artifacts": {},
         "reasoning_log": [],
+        "raw_inventory": {},
+        "normalized_model": "",
+        "semantic_graph_json": "",
+        "semantic_model": {},
     }
     return mock_graph
 
@@ -247,3 +252,142 @@ def test_ingestion_error_exit_code(tmp_path, runner):
         "--output", str(tmp_path / "out"),
     ])
     assert result.exit_code in (0, 4)
+
+
+# ---------------------------------------------------------------------------
+# 4.1  migrate produces all required artifacts via write_run_artifacts
+# ---------------------------------------------------------------------------
+
+_REQUIRED_ARTIFACTS = [
+    Path("reports/migration_report.md"),
+    Path("reports/decision_log.md"),
+    Path("reports/field_mapping.csv"),
+    Path("reports/unsupported_features.md"),
+    Path("reports/warnings.md"),
+    Path("reports/validation_report.md"),
+    Path("semantic_graph.json"),
+    Path("inventory.json"),
+    Path("normalized_semantic_model.json"),
+]
+
+
+@pytest.mark.unit
+def test_migrate_produces_required_artifacts(
+    simple_workbook_path, tmp_path, runner
+):
+    """4.1 migrate writes all 8 required artifacts after graph run."""
+    from tableau_migrate.cli import app
+
+    result = runner.invoke(app, [
+        "migrate",
+        str(simple_workbook_path),
+        "--target", "lookml",
+        "--mode", "auto",
+        "--output", str(tmp_path),
+    ])
+
+    assert result.exit_code == 0, result.output
+    for artifact in _REQUIRED_ARTIFACTS:
+        assert (tmp_path / artifact).exists(), (
+            f"Missing required artifact: {artifact}"
+        )
+
+
+# ---------------------------------------------------------------------------
+# 4.2  analyze produces 3 JSON intermediates plus report stubs
+# ---------------------------------------------------------------------------
+
+_ANALYZE_ARTIFACTS = [
+    Path("inventory.json"),
+    Path("normalized_semantic_model.json"),
+    Path("semantic_graph.json"),
+    Path("reports/migration_report.md"),
+    Path("reports/decision_log.md"),
+    Path("reports/warnings.md"),
+]
+
+
+@pytest.mark.unit
+def test_analyze_produces_json_intermediates_and_report_stubs(
+    simple_workbook_path, tmp_path, runner
+):
+    """4.2 analyze writes 3 JSON intermediates and report stubs."""
+    from tableau_migrate.cli import app
+
+    result = runner.invoke(app, [
+        "analyze",
+        str(simple_workbook_path),
+        "--output", str(tmp_path),
+    ])
+
+    assert result.exit_code == 0, result.output
+    for artifact in _ANALYZE_ARTIFACTS:
+        assert (tmp_path / artifact).exists(), (
+            f"Missing analyze artifact: {artifact}"
+        )
+    assert (tmp_path / "reports").is_dir()
+
+
+# ---------------------------------------------------------------------------
+# 5.1  analyze invokes the agent graph (not direct ingestion calls)
+# ---------------------------------------------------------------------------
+
+@pytest.mark.unit
+def test_analyze_uses_agent_graph_not_direct_calls(
+    simple_workbook_path, tmp_path, runner, monkeypatch
+):
+    """5.1 analyze delegates to agent graph; never calls load_workbook."""
+    import tableau_migrate.cli as cli_mod
+
+    invoked = []
+
+    class TrackingGraph:
+        def invoke(self, state):
+            invoked.append(state)
+            return {
+                "raw_inventory": {},
+                "normalized_model": "{}",
+                "semantic_graph_json": "{}",
+                "semantic_model": {},
+                "reasoning_log": [],
+                "generated_artifacts": {},
+            }
+
+    monkeypatch.setattr(
+        cli_mod, "build_graph", lambda **kw: TrackingGraph()
+    )
+
+    from tableau_migrate.cli import app
+    runner.invoke(app, [
+        "analyze",
+        str(simple_workbook_path),
+        "--output", str(tmp_path),
+    ])
+
+    assert len(invoked) == 1, "Agent graph was not invoked"
+    assert "stop_after" in invoked[0].get("config", {}), (
+        "stop_after not set in config"
+    )
+
+
+# ---------------------------------------------------------------------------
+# 5.3  analyze output files same as old direct-call path (regression)
+# ---------------------------------------------------------------------------
+
+@pytest.mark.unit
+def test_analyze_output_files_exist_after_graph_path(
+    simple_workbook_path, tmp_path, runner
+):
+    """5.3 analyze (graph path) produces inventory, model, graph JSON files."""
+    from tableau_migrate.cli import app
+
+    result = runner.invoke(app, [
+        "analyze",
+        str(simple_workbook_path),
+        "--output", str(tmp_path),
+    ])
+
+    assert result.exit_code == 0, result.output
+    assert (tmp_path / "inventory.json").exists()
+    assert (tmp_path / "normalized_semantic_model.json").exists()
+    assert (tmp_path / "semantic_graph.json").exists()
