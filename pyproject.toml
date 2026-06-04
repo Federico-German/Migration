@@ -1,0 +1,42 @@
+[build-system]
+requires = ["setuptools>=42", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "tableau-migrate"
+version = "0.1.0"
+description = "Tableau to LookML migration POC"
+requires-python = ">=3.12"
+dependencies = [
+    "pydantic>=2.0",
+    "networkx>=3.0",
+    "pyyaml>=6.0",
+    "typer>=0.12",
+    "openai>=1.0",
+    "python-dotenv>=1.0",
+    "langgraph>=0.4",
+    "langchain-openai>=0.3",
+    "langchain-mcp-adapters>=0.1",
+]
+
+[project.scripts]
+tableau-migrate = "tableau_migrate.cli:app"
+
+[project.optional-dependencies]
+dev = [
+    "pytest>=8.0",
+    "pytest-regressions>=0.5",
+    "pytest-cov>=5.0",
+]
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-ra --strict-markers"
+markers = [
+    "unit: fast unit tests, no network, no LLM",
+    "integration: end-to-end tests using fixture files",
+    "llm: tests that invoke the real OpenAI API (require OPENAI_API_KEY)",
+]

@@ -1,0 +1,201 @@
+"""Workbook inventory extractor: converts a TableauDocument into a WorkbookInventory."""
+from __future__ import annotations
+
+import re
+from typing import List
+from xml.etree.ElementTree import Element
+
+from tableau_migrate.tableau_parser.document import TableauDocument
+from tableau_migrate.inventory.models import (
+    CalculatedFieldInventory,
+    DashboardInventory,
+    DatasourceInventory,
+    FieldRef,
+    WorkbookInventory,
+    WorksheetInventory,
+)
+
+
+def extract_inventory(doc: TableauDocument) -> WorkbookInventory:
+    """Extract a normalized inventory from a parsed Tableau document.
+
+    Args:
+        doc: A TableauDocument produced by the ingestion stage.
+
+    Returns:
+        A WorkbookInventory capturing dashboards, worksheets, data sources,
+        calculated fields, usage edges, and any warnings for missing metadata.
+    """
+    root = doc.root
+    warnings: List[str] = []
+
+    datasources = _extract_datasources(root, warnings)
+    worksheets = _extract_worksheets(root, warnings)
+    dashboards = _extract_dashboards(root, worksheets, warnings)
+
+    workbook_name = root.get("source-build") or None
+
+    return WorkbookInventory(
+        workbook_name=workbook_name,
+        dashboards=dashboards,
+        worksheets=worksheets,
+        datasources=datasources,
+        warnings=warnings,
+    )
+
+
+def _extract_datasources(
+    root: Element, warnings: List[str]
+) -> List[DatasourceInventory]:
+    """Extract all data sources from the workbook root element."""
+    result = []
+    ds_container = root.find("datasources")
+    if ds_container is None:
+        warnings.append("No <datasources> element found in workbook.")
+        return result
+
+    for ds_el in ds_container.findall("datasource"):
+        name = ds_el.get("name") or ""
+        caption = ds_el.get("caption")
+
+        conn_el = ds_el.find("connection")
+        connection_class = None
+        dbname = None
+        server = None
+        if conn_el is not None:
+            connection_class = conn_el.get("class")
+            dbname = conn_el.get("dbname")
+            server = conn_el.get("server")
+        else:
+            warnings.append(
+                f"Data source {name!r} has no <connection> element."
+            )
+
+        fields: List[FieldRef] = []
+        calculated_fields: List[CalculatedFieldInventory] = []
+
+        for col_el in ds_el.findall("column"):
+            col_name = col_el.get("name") or ""
+            datatype = col_el.get("datatype")
+            role = col_el.get("role")
+
+            calc_el = col_el.find("calculation")
+            if calc_el is not None:
+                formula = calc_el.get("formula") or ""
+                referenced = _extract_field_references(formula)
+                calculated_fields.append(
+                    CalculatedFieldInventory(
+                        name=col_name,
+                        caption=col_el.get("caption"),
+                        datatype=datatype,
+                        role=role,
+                        formula=formula,
+                        referenced_fields=referenced,
+                    )
+                )
+            else:
+                fields.append(
+                    FieldRef(name=col_name, datatype=datatype, role=role)
+                )
+
+        result.append(
+            DatasourceInventory(
+                name=name,
+                caption=caption,
+                connection_class=connection_class,
+                dbname=dbname,
+                server=server,
+                fields=fields,
+                calculated_fields=calculated_fields,
+            )
+        )
+
+    return result
+
+
+def _extract_worksheets(
+    root: Element, warnings: List[str]
+) -> List[WorksheetInventory]:
+    """Extract all worksheets from the workbook root element."""
+    result = []
+    ws_container = root.find("worksheets")
+    if ws_container is None:
+        warnings.append("No <worksheets> element found in workbook.")
+        return result
+
+    for ws_el in ws_container.findall("worksheet"):
+        ws_name = ws_el.get("name") or ""
+
+        used_fields: List[FieldRef] = []
+        datasource_name: str | None = None
+
+        view_el = ws_el.find(".//view")
+        if view_el is not None:
+            ds_dep_els = view_el.findall("datasource-dependencies")
+            for dep_el in ds_dep_els:
+                if datasource_name is None:
+                    datasource_name = dep_el.get("datasource")
+                for col_el in dep_el.findall("column"):
+                    col_name = col_el.get("name") or ""
+                    used_fields.append(
+                        FieldRef(
+                            name=col_name,
+                            datatype=col_el.get("datatype"),
+                            role=col_el.get("role"),
+                        )
+                    )
+
+        result.append(
+            WorksheetInventory(
+                name=ws_name,
+                datasource_name=datasource_name,
+                used_fields=used_fields,
+            )
+        )
+
+    return result
+
+
+def _extract_dashboards(
+    root: Element,
+    worksheets: List[WorksheetInventory],
+    warnings: List[str],
+) -> List[DashboardInventory]:
+    """Extract all dashboards from the workbook root element."""
+    ws_by_name = {ws.name: ws for ws in worksheets}
+
+    result = []
+    db_container = root.find("dashboards")
+    if db_container is None:
+        warnings.append("No <dashboards> element found in workbook.")
+        return result
+
+    for db_el in db_container.findall("dashboard"):
+        db_name = db_el.get("name") or ""
+
+        worksheet_refs: List[WorksheetInventory] = []
+        for zone_el in db_el.iter("zone"):
+            if zone_el.get("type") == "worksheet":
+                zone_name = zone_el.get("name") or ""
+                if zone_name in ws_by_name:
+                    if ws_by_name[zone_name] not in worksheet_refs:
+                        worksheet_refs.append(ws_by_name[zone_name])
+                else:
+                    warnings.append(
+                        f"Dashboard {db_name!r} references unknown "
+                        f"worksheet {zone_name!r}."
+                    )
+
+        result.append(
+            DashboardInventory(name=db_name, worksheets=worksheet_refs)
+        )
+
+    return result
+
+
+_FIELD_REF_RE = re.compile(r"\[([^\[\]]+)\]")
+
+
+def _extract_field_references(formula: str) -> List[str]:
+    """Extract Tableau field references of the form [FieldName] from a formula."""
+    return [f"[{m}]" for m in _FIELD_REF_RE.findall(formula)]

@@ -1,0 +1,148 @@
+"""Tests for agent system prompts (Task 10)."""
+from tableau_migrate.agent.prompts import (
+    INGEST_SYSTEM_PROMPT,
+    ANALYZE_SYSTEM_PROMPT,
+    GENERATE_SYSTEM_PROMPT,
+    VALIDATE_SYSTEM_PROMPT,
+    get_system_prompt,
+)
+
+ALL_PHASES = ["ingest", "analyze", "generate", "validate"]
+ALL_PROMPTS = {
+    "ingest": INGEST_SYSTEM_PROMPT,
+    "analyze": ANALYZE_SYSTEM_PROMPT,
+    "generate": GENERATE_SYSTEM_PROMPT,
+    "validate": VALIDATE_SYSTEM_PROMPT,
+}
+
+
+class TestSystemPromptExistence:
+    """Each phase must have a non-empty prompt."""
+
+    def test_all_prompts_non_empty(self):
+        for phase, prompt in ALL_PROMPTS.items():
+            assert isinstance(prompt, str), f"{phase} prompt is not a string"
+            assert len(prompt.strip()) > 100, f"{phase} prompt is too short"
+
+    def test_get_system_prompt_returns_correct_prompt(self):
+        for phase in ALL_PHASES:
+            result = get_system_prompt(phase)
+            assert result == ALL_PROMPTS[phase]
+
+    def test_get_system_prompt_unknown_phase_raises(self):
+        import pytest
+        with pytest.raises(ValueError):
+            get_system_prompt("unknown_phase")
+
+
+class TestIngestPrompt:
+    """Ingest prompt covers Tableau workbook loading."""
+
+    def test_ingest_prompt_mentions_tableau(self):
+        assert "Tableau" in INGEST_SYSTEM_PROMPT
+
+    def test_ingest_prompt_mentions_inventory(self):
+        lower = INGEST_SYSTEM_PROMPT.lower()
+        assert "inventory" in lower or "workbook" in lower
+
+    def test_ingest_prompt_no_secrets(self):
+        lower = INGEST_SYSTEM_PROMPT.lower()
+        assert "api_key" not in lower
+        assert "password" not in lower
+        assert "sk-" not in lower
+
+
+class TestAnalyzePrompt:
+    """Analyze prompt has semantic layer architect role and key concepts."""
+
+    def test_analyze_prompt_mentions_semantic(self):
+        lower = ANALYZE_SYSTEM_PROMPT.lower()
+        assert "semantic" in lower
+
+    def test_analyze_prompt_mentions_classification(self):
+        lower = ANALYZE_SYSTEM_PROMPT.lower()
+        assert "classif" in lower or "dimension" in lower or "measure" in lower
+
+    def test_analyze_prompt_mentions_reasoning(self):
+        lower = ANALYZE_SYSTEM_PROMPT.lower()
+        assert "reason" in lower or "confidence" in lower
+
+    def test_analyze_prompt_mentions_risk(self):
+        lower = ANALYZE_SYSTEM_PROMPT.lower()
+        assert "risk" in lower or "unsupported" in lower or "review" in lower
+
+    def test_analyze_prompt_no_secrets(self):
+        assert "sk-" not in ANALYZE_SYSTEM_PROMPT
+        assert "hunter2" not in ANALYZE_SYSTEM_PROMPT
+
+
+class TestAnalyzePromptEnrichmentRole:
+    """Task 3.1: Prompt instructs LLM to ENRICH, not classify from scratch."""
+
+    def test_prompt_contains_enrich(self):
+        lower = ANALYZE_SYSTEM_PROMPT.lower()
+        assert "enrich" in lower
+
+    def test_prompt_does_not_say_classify_every_field(self):
+        lower = ANALYZE_SYSTEM_PROMPT.lower()
+        assert "classify every field" not in lower
+        assert "classify all fields" not in lower
+
+    def test_prompt_mentions_baseline(self):
+        lower = ANALYZE_SYSTEM_PROMPT.lower()
+        assert "baseline" in lower
+
+    def test_prompt_mentions_read_semantic_model(self):
+        assert "read_semantic_model" in ANALYZE_SYSTEM_PROMPT
+
+    def test_prompt_instructs_not_reclassify_high_confidence(self):
+        lower = ANALYZE_SYSTEM_PROMPT.lower()
+        assert (
+            "confidence" in lower
+            or "high-confidence" in lower
+            or "reclassif" in lower
+        )
+
+    def test_prompt_mentions_update_semantic_model(self):
+        assert "update_semantic_model" in ANALYZE_SYSTEM_PROMPT
+
+
+class TestGeneratePrompt:
+    """Generate prompt covers LookML generation role."""
+
+    def test_generate_prompt_mentions_lookml(self):
+        assert "LookML" in GENERATE_SYSTEM_PROMPT
+
+    def test_generate_prompt_mentions_dimensions_or_measures(self):
+        lower = GENERATE_SYSTEM_PROMPT.lower()
+        assert "dimension" in lower or "measure" in lower
+
+    def test_generate_prompt_mentions_descriptions(self):
+        lower = GENERATE_SYSTEM_PROMPT.lower()
+        assert "description" in lower or "label" in lower
+
+    def test_generate_prompt_no_secrets(self):
+        lower = GENERATE_SYSTEM_PROMPT.lower()
+        assert "password" not in lower
+        assert "sk-" not in lower
+
+
+class TestValidatePrompt:
+    """Validate prompt covers migration reviewer role."""
+
+    def test_validate_prompt_mentions_validation(self):
+        lower = VALIDATE_SYSTEM_PROMPT.lower()
+        assert "valid" in lower or "review" in lower or "check" in lower
+
+    def test_validate_prompt_mentions_syntax(self):
+        lower = VALIDATE_SYSTEM_PROMPT.lower()
+        assert "syntax" in lower or "error" in lower or "lookml" in lower.lower()
+
+    def test_validate_prompt_mentions_feedback(self):
+        lower = VALIDATE_SYSTEM_PROMPT.lower()
+        assert "feedback" in lower or "refin" in lower or "fix" in lower
+
+    def test_validate_prompt_no_secrets(self):
+        lower = VALIDATE_SYSTEM_PROMPT.lower()
+        assert "password" not in lower
+        assert "sk-" not in lower

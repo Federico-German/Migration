@@ -1,0 +1,70 @@
+"""Pydantic schemas for the EnrichedSemanticModel.
+
+These schemas define the contract between the analyze and generate phases:
+  analyze phase → EnrichedSemanticModel → generate phase
+
+The model is serialized via .model_dump() into state["semantic_model"].
+"""
+from __future__ import annotations
+
+from typing import List, Literal, Optional
+
+from pydantic import BaseModel, Field
+
+
+LookMLType = Literal[
+    "dimension",
+    "measure",
+    "dimension_group",
+    "derived_table",
+    "unsupported",
+]
+
+
+class FieldSchema(BaseModel):
+    """Schema for a single field in the enriched semantic model."""
+
+    name: str
+    original_name: str
+    lookml_type: LookMLType
+    datatype: str
+    sql: Optional[str]
+    label: str
+    description: Optional[str]
+    migration_risk: str
+    confidence: float = Field(ge=0.0, le=1.0)
+    reasoning: str
+    needs_human_review: bool
+    formula: Optional[str]
+    primary_key: bool
+    hidden: bool
+    value_format_name: Optional[str]
+    timeframes: Optional[List[str]]
+    measure_type: Optional[str]
+
+
+class ViewSchema(BaseModel):
+    """Schema for a single view (datasource) in the enriched semantic model."""
+
+    name: str
+    source_datasource: str
+    fields: List[FieldSchema]
+
+
+class RelationshipSchema(BaseModel):
+    """Schema for an inferred relationship between two views."""
+
+    left_view: str
+    right_view: str
+    join_field: str
+    relationship: str
+    confidence: float = Field(ge=0.0, le=1.0)
+    reasoning: str
+
+
+class EnrichedSemanticModel(BaseModel):
+    """Top-level enriched semantic model produced by the analyze phase."""
+
+    views: List[ViewSchema]
+    relationships: List[RelationshipSchema]
+    warnings: List[str]

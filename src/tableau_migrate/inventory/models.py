@@ -1,0 +1,73 @@
+"""Pydantic models for the workbook inventory."""
+from __future__ import annotations
+
+from typing import List, Optional
+from pydantic import BaseModel, Field
+
+
+class FieldRef(BaseModel):
+    """A lightweight reference to a field used in a worksheet or calculation."""
+
+    name: str
+    datatype: Optional[str] = None
+    role: Optional[str] = None
+
+    model_config = {"frozen": True}
+
+
+class CalculatedFieldInventory(BaseModel):
+    """Represents a calculated field extracted from a data source."""
+
+    name: str
+    caption: Optional[str] = None
+    datatype: Optional[str] = None
+    role: Optional[str] = None
+    formula: str
+    referenced_fields: List[str] = Field(default_factory=list)
+
+    model_config = {"frozen": True}
+
+
+class DatasourceInventory(BaseModel):
+    """Represents a data source in the workbook."""
+
+    name: str
+    caption: Optional[str] = None
+    connection_class: Optional[str] = None
+    dbname: Optional[str] = None
+    server: Optional[str] = None
+    fields: List[FieldRef] = Field(default_factory=list)
+    calculated_fields: List[CalculatedFieldInventory] = Field(default_factory=list)
+
+    model_config = {"frozen": True}
+
+
+class WorksheetInventory(BaseModel):
+    """Represents a worksheet in the workbook."""
+
+    name: str
+    datasource_name: Optional[str] = None
+    used_fields: List[FieldRef] = Field(default_factory=list)
+
+    model_config = {"frozen": True}
+
+
+class DashboardInventory(BaseModel):
+    """Represents a dashboard in the workbook."""
+
+    name: str
+    worksheets: List[WorksheetInventory] = Field(default_factory=list)
+
+    model_config = {"frozen": True}
+
+
+class WorkbookInventory(BaseModel):
+    """Top-level inventory of a Tableau workbook."""
+
+    workbook_name: Optional[str] = None
+    dashboards: List[DashboardInventory] = Field(default_factory=list)
+    worksheets: List[WorksheetInventory] = Field(default_factory=list)
+    datasources: List[DatasourceInventory] = Field(default_factory=list)
+    warnings: List[str] = Field(default_factory=list)
+
+    model_config = {"frozen": True}

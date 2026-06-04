@@ -1,0 +1,63 @@
+<?xml version='1.0' encoding='utf-8' ?>
+<workbook source-build='2023.1.0' source-platform='mac' version='21.2'>
+  <datasources>
+    <datasource caption='Sample Superstore' name='superstore' inline='true'>
+      <connection class='textscan' dbname='/data/superstore.csv' server='' />
+      <column datatype='string' name='[Category]' role='dimension' type='nominal' caption='Category' />
+      <column datatype='real' name='[Sales]' role='measure' type='quantitative' caption='Sales' />
+      <column datatype='real' name='[Profit]' role='measure' type='quantitative' caption='Profit' />
+      <column datatype='integer' name='[Quantity]' role='measure' type='quantitative' caption='Quantity' />
+      <column datatype='string' name='[Customer Name]' role='dimension' type='nominal' caption='Customer Name' />
+      <column datatype='string' name='[Segment]' role='dimension' type='nominal' caption='Segment' />
+      <!-- Supported: simple ratio with NULLIF -->
+      <column datatype='real' name='[Profit Ratio]' role='measure' type='quantitative' caption='Profit Ratio'>
+        <calculation class='tableau' formula='SUM([Profit]) / SUM([Sales])' />
+      </column>
+      <!-- Supported: simple arithmetic -->
+      <column datatype='real' name='[Revenue per Unit]' role='measure' type='quantitative' caption='Revenue per Unit'>
+        <calculation class='tableau' formula='[Sales] / [Quantity]' />
+      </column>
+      <!-- Supported: string concatenation -->
+      <column datatype='string' name='[Full Label]' role='dimension' type='nominal' caption='Full Label'>
+        <calculation class='tableau' formula='[Segment] + &quot; - &quot; + [Category]' />
+      </column>
+      <!-- Supported: simple IF/THEN/ELSE -->
+      <column datatype='string' name='[Profit Flag]' role='dimension' type='nominal' caption='Profit Flag'>
+        <calculation class='tableau' formula='IF [Profit] &gt; 0 THEN &quot;Profitable&quot; ELSE &quot;Not Profitable&quot; END' />
+      </column>
+      <!-- Unsupported: table calculation -->
+      <column datatype='real' name='[Running Total Sales]' role='measure' type='quantitative' caption='Running Total Sales'>
+        <calculation class='tableau' formula='RUNNING_TOTAL(SUM([Sales]))' />
+      </column>
+      <!-- Unsupported: LOD expression -->
+      <column datatype='real' name='[Sales per Customer]' role='measure' type='quantitative' caption='Sales per Customer'>
+        <calculation class='tableau' formula='{FIXED [Customer Name] : SUM([Sales])}' />
+      </column>
+    </datasource>
+  </datasources>
+  <worksheets>
+    <worksheet name='Calculations Sheet'>
+      <table>
+        <view>
+          <datasources>
+            <datasource caption='Sample Superstore' name='superstore' />
+          </datasources>
+          <datasource-dependencies datasource='superstore'>
+            <column datatype='real' name='[Profit Ratio]' role='measure' type='quantitative' />
+            <column datatype='real' name='[Running Total Sales]' role='measure' type='quantitative' />
+          </datasource-dependencies>
+        </view>
+        <style />
+      </table>
+    </worksheet>
+  </worksheets>
+  <dashboards>
+    <dashboard name='Calculations Dashboard'>
+      <zones>
+        <zone type='layout-basic' w='1000' h='800'>
+          <zone type='worksheet' name='Calculations Sheet' w='1000' h='800' />
+        </zone>
+      </zones>
+    </dashboard>
+  </dashboards>
+</workbook>

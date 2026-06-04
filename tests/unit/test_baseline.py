@@ -1,0 +1,413 @@
+"""Tests for the deterministic baseline builder (agent/baseline.py)."""
+from __future__ import annotations
+
+# ---------------------------------------------------------------------------
+# Section 1: Category-to-LookML mapping table
+# ---------------------------------------------------------------------------
+
+
+class TestCategoryToLookmlMap:
+    """Task 1.1: Cover all ClassificationResult.category values."""
+
+    def test_dimension_maps_to_dimension(self):
+        from tableau_migrate.agent.baseline import CATEGORY_TO_LOOKML_MAP
+        assert CATEGORY_TO_LOOKML_MAP["dimension"]["lookml_type"] == "dimension"
+
+    def test_measure_maps_to_measure(self):
+        from tableau_migrate.agent.baseline import CATEGORY_TO_LOOKML_MAP
+        assert CATEGORY_TO_LOOKML_MAP["measure"]["lookml_type"] == "measure"
+
+    def test_date_dimension_group_maps_to_dimension_group(self):
+        from tableau_migrate.agent.baseline import CATEGORY_TO_LOOKML_MAP
+        assert CATEGORY_TO_LOOKML_MAP["date_dimension_group"]["lookml_type"] == "dimension_group"
+
+    def test_calculated_dimension_maps_to_dimension(self):
+        from tableau_migrate.agent.baseline import CATEGORY_TO_LOOKML_MAP
+        assert CATEGORY_TO_LOOKML_MAP["calculated_dimension"]["lookml_type"] == "dimension"
+
+    def test_calculated_measure_maps_to_measure(self):
+        from tableau_migrate.agent.baseline import CATEGORY_TO_LOOKML_MAP
+        assert CATEGORY_TO_LOOKML_MAP["calculated_measure"]["lookml_type"] == "measure"
+
+    def test_unsupported_maps_to_unsupported(self):
+        from tableau_migrate.agent.baseline import CATEGORY_TO_LOOKML_MAP
+        assert CATEGORY_TO_LOOKML_MAP["unsupported"]["lookml_type"] == "unsupported"
+
+    def test_needs_human_review_maps_to_dimension(self):
+        from tableau_migrate.agent.baseline import CATEGORY_TO_LOOKML_MAP
+        assert CATEGORY_TO_LOOKML_MAP["needs_human_review"]["lookml_type"] == "dimension"
+
+    def test_all_documented_categories_have_entries(self):
+        from tableau_migrate.agent.baseline import CATEGORY_TO_LOOKML_MAP
+        expected = {
+            "dimension", "measure", "date_dimension_group",
+            "calculated_dimension", "calculated_measure",
+            "unsupported", "needs_human_review",
+        }
+        assert expected.issubset(set(CATEGORY_TO_LOOKML_MAP.keys()))
+
+
+class TestInferMeasureType:
+    """Task 1.1: measure_type inference from datatype."""
+
+    def test_integer_returns_sum(self):
+        from tableau_migrate.agent.baseline import _infer_measure_type
+        assert _infer_measure_type("integer") == "sum"
+
+    def test_real_returns_sum(self):
+        from tableau_migrate.agent.baseline import _infer_measure_type
+        assert _infer_measure_type("real") == "sum"
+
+    def test_string_returns_count_distinct(self):
+        from tableau_migrate.agent.baseline import _infer_measure_type
+        assert _infer_measure_type("string") == "count_distinct"
+
+    def test_unknown_datatype_defaults_to_sum(self):
+        from tableau_migrate.agent.baseline import _infer_measure_type
+        assert _infer_measure_type("blob") == "sum"
+
+    def test_none_datatype_defaults_to_sum(self):
+        from tableau_migrate.agent.baseline import _infer_measure_type
+        assert _infer_measure_type(None) == "sum"
+
+
+class TestUnknownCategoryDefault:
+    """Task 1.1: unknown category defaults safely."""
+
+    def test_unknown_category_returns_dimension_with_review(self):
+        from tableau_migrate.agent.baseline import map_category_to_lookml
+        result = map_category_to_lookml("totally_unknown", "string")
+        assert result["lookml_type"] == "dimension"
+        assert result["needs_human_review"] is True
+
+
+# ---------------------------------------------------------------------------
+# Section 2: Rehydrate datasource from raw dict
+# ---------------------------------------------------------------------------
+
+
+class TestRehydrateDatasource:
+    """Task 1.3: round-trip DatasourceInventory via model_dump/validate."""
+
+    def _make_ds_dict(self, **overrides):
+        base = {
+            "name": "Sample - Superstore",
+            "caption": "Superstore",
+            "connection_class": "postgres",
+            "dbname": "analytics",
+            "server": "db.example.com",
+            "fields": [
+                {"name": "[Order ID]", "datatype": "string",
+                 "role": "dimension"},
+                {"name": "[Sales]", "datatype": "real",
+                 "role": "measure"},
+            ],
+            "calculated_fields": [
+                {
+                    "name": "[Profit Ratio]",
+                    "formula": "SUM([Profit]) / SUM([Sales])",
+                    "datatype": "real",
+                    "role": "measure",
+                    "referenced_fields": ["[Profit]", "[Sales]"],
+                }
+            ],
+        }
+        base.update(overrides)
+        return base
+
+    def test_round_trip_preserves_fields(self):
+        from tableau_migrate.agent.baseline import (
+            _rehydrate_datasource,
+        )
+        ds_dict = self._make_ds_dict()
+        result = _rehydrate_datasource(ds_dict)
+        assert len(result.fields) == 2
+        assert len(result.calculated_fields) == 1
+
+    def test_round_trip_preserves_metadata(self):
+        from tableau_migrate.agent.baseline import (
+            _rehydrate_datasource,
+        )
+        ds_dict = self._make_ds_dict()
+        result = _rehydrate_datasource(ds_dict)
+        assert result.name == "Sample - Superstore"
+        assert result.connection_class == "postgres"
+
+    def test_round_trip_preserves_calculated_formula(self):
+        from tableau_migrate.agent.baseline import (
+            _rehydrate_datasource,
+        )
+        ds_dict = self._make_ds_dict()
+        result = _rehydrate_datasource(ds_dict)
+        assert result.calculated_fields[0].formula == (
+            "SUM([Profit]) / SUM([Sales])"
+        )
+
+    def test_redacted_fields_do_not_break(self):
+        from tableau_migrate.agent.baseline import (
+            _rehydrate_datasource,
+        )
+        ds_dict = self._make_ds_dict(
+            server="[REDACTED]",
+            dbname="[REDACTED]",
+        )
+        result = _rehydrate_datasource(ds_dict)
+        assert result.server == "[REDACTED]"
+        assert result.dbname == "[REDACTED]"
+
+    def test_missing_optional_fields_ok(self):
+        from tableau_migrate.agent.baseline import (
+            _rehydrate_datasource,
+        )
+        ds_dict = {
+            "name": "minimal",
+            "fields": [],
+            "calculated_fields": [],
+        }
+        result = _rehydrate_datasource(ds_dict)
+        assert result.name == "minimal"
+        assert result.server is None
+
+
+# ---------------------------------------------------------------------------
+# Section 3: build_deterministic_baseline()
+# ---------------------------------------------------------------------------
+
+
+def _ds_with_fields(fields, calc_fields=None):
+    """Helper: build a datasource dict with given fields."""
+    return {
+        "name": "TestDS",
+        "caption": "Test Data Source",
+        "connection_class": "postgres",
+        "fields": fields,
+        "calculated_fields": calc_fields or [],
+    }
+
+
+class TestBaselinePlainFields:
+    """Task 1.5: plain fields — string, integer, boolean dims; measures."""
+
+    def test_string_dimension(self):
+        from tableau_migrate.agent.baseline import (
+            build_deterministic_baseline,
+        )
+        ds = _ds_with_fields([
+            {"name": "[City]", "datatype": "string",
+             "role": "dimension"},
+        ])
+        result = build_deterministic_baseline(ds)
+        fields = result["views"][0]["fields"]
+        assert len(fields) == 1
+        f = fields[0]
+        assert f["lookml_type"] == "dimension"
+        assert f["datatype"] == "string"
+        assert f["confidence"] >= 0.85
+
+    def test_integer_dimension(self):
+        from tableau_migrate.agent.baseline import (
+            build_deterministic_baseline,
+        )
+        ds = _ds_with_fields([
+            {"name": "[Zip Code]", "datatype": "integer",
+             "role": "dimension"},
+        ])
+        result = build_deterministic_baseline(ds)
+        f = result["views"][0]["fields"][0]
+        assert f["lookml_type"] == "dimension"
+
+    def test_boolean_dimension(self):
+        from tableau_migrate.agent.baseline import (
+            build_deterministic_baseline,
+        )
+        ds = _ds_with_fields([
+            {"name": "[Is Active]", "datatype": "boolean",
+             "role": "dimension"},
+        ])
+        result = build_deterministic_baseline(ds)
+        f = result["views"][0]["fields"][0]
+        assert f["lookml_type"] == "dimension"
+
+    def test_measure_field(self):
+        from tableau_migrate.agent.baseline import (
+            build_deterministic_baseline,
+        )
+        ds = _ds_with_fields([
+            {"name": "[Sales]", "datatype": "real",
+             "role": "measure"},
+        ])
+        result = build_deterministic_baseline(ds)
+        f = result["views"][0]["fields"][0]
+        assert f["lookml_type"] == "measure"
+        assert f["measure_type"] == "sum"
+
+    def test_names_are_snake_case(self):
+        from tableau_migrate.agent.baseline import (
+            build_deterministic_baseline,
+        )
+        ds = _ds_with_fields([
+            {"name": "[Order ID]", "datatype": "string",
+             "role": "dimension"},
+        ])
+        result = build_deterministic_baseline(ds)
+        f = result["views"][0]["fields"][0]
+        assert f["name"] == "order_id"
+        assert f["original_name"] == "Order ID"
+
+
+class TestBaselineDateFields:
+    """Task 1.5: date/datetime → dimension_group + timeframes."""
+
+    def test_date_produces_dimension_group(self):
+        from tableau_migrate.agent.baseline import (
+            build_deterministic_baseline,
+        )
+        ds = _ds_with_fields([
+            {"name": "[Order Date]", "datatype": "date",
+             "role": "dimension"},
+        ])
+        result = build_deterministic_baseline(ds)
+        f = result["views"][0]["fields"][0]
+        assert f["lookml_type"] == "dimension_group"
+        assert f["timeframes"] is not None
+        assert "date" in f["timeframes"]
+        assert "year" in f["timeframes"]
+
+    def test_datetime_produces_dimension_group(self):
+        from tableau_migrate.agent.baseline import (
+            build_deterministic_baseline,
+        )
+        ds = _ds_with_fields([
+            {"name": "[Created At]", "datatype": "datetime",
+             "role": "dimension"},
+        ])
+        result = build_deterministic_baseline(ds)
+        f = result["views"][0]["fields"][0]
+        assert f["lookml_type"] == "dimension_group"
+
+
+class TestBaselineCalculatedFields:
+    """Task 1.5: supported → sql, unsupported → flagged."""
+
+    def test_supported_formula_has_sql(self):
+        from tableau_migrate.agent.baseline import (
+            build_deterministic_baseline,
+        )
+        ds = _ds_with_fields(
+            fields=[],
+            calc_fields=[{
+                "name": "[Profit Ratio]",
+                "formula": "SUM([Profit]) / SUM([Sales])",
+                "datatype": "real",
+                "role": "measure",
+            }],
+        )
+        result = build_deterministic_baseline(ds)
+        f = result["views"][0]["fields"][0]
+        assert f["sql"] is not None
+        assert f["formula"] == "SUM([Profit]) / SUM([Sales])"
+
+    def test_unsupported_formula_flagged(self):
+        from tableau_migrate.agent.baseline import (
+            build_deterministic_baseline,
+        )
+        ds = _ds_with_fields(
+            fields=[],
+            calc_fields=[{
+                "name": "[Running Total]",
+                "formula": "RUNNING_TOTAL(SUM([Sales]))",
+                "datatype": "real",
+                "role": "measure",
+            }],
+        )
+        result = build_deterministic_baseline(ds)
+        f = result["views"][0]["fields"][0]
+        assert f["lookml_type"] == "unsupported"
+        assert f["migration_risk"] == "high"
+        assert f["needs_human_review"] is True
+
+
+class TestBaselineMixedDatasource:
+    """Task 1.5: mixed datasource produces valid EnrichedSemanticModel."""
+
+    def test_mixed_validates_as_enriched_model(self):
+        from tableau_migrate.agent.baseline import (
+            build_deterministic_baseline,
+        )
+        from tableau_migrate.agent.schemas import (
+            EnrichedSemanticModel,
+        )
+        ds = _ds_with_fields(
+            fields=[
+                {"name": "[City]", "datatype": "string",
+                 "role": "dimension"},
+                {"name": "[Sales]", "datatype": "real",
+                 "role": "measure"},
+                {"name": "[Order Date]", "datatype": "date",
+                 "role": "dimension"},
+            ],
+            calc_fields=[{
+                "name": "[Profit Ratio]",
+                "formula": "SUM([Profit]) / SUM([Sales])",
+                "datatype": "real",
+                "role": "measure",
+            }],
+        )
+        result = build_deterministic_baseline(ds)
+        # Must validate without error
+        model = EnrichedSemanticModel(**result)
+        assert len(model.views) == 1
+        assert len(model.views[0].fields) == 4
+
+    def test_view_has_source_datasource(self):
+        from tableau_migrate.agent.baseline import (
+            build_deterministic_baseline,
+        )
+        ds = _ds_with_fields([
+            {"name": "[City]", "datatype": "string",
+             "role": "dimension"},
+        ])
+        result = build_deterministic_baseline(ds)
+        assert result["views"][0]["source_datasource"] == "TestDS"
+
+
+class TestBaselineNoLlmCalls:
+    """Task 1.5: zero LLM calls assertion."""
+
+    def test_no_llm_calls(self):
+        import tableau_migrate.classification.rules as rules_mod
+        import tableau_migrate.calculations.translator as trans_mod
+        from tableau_migrate.agent.baseline import (
+            build_deterministic_baseline,
+        )
+
+        # Patch sentinels — if called, they'd raise
+        original_rules = rules_mod._llm_provider
+        original_trans = trans_mod._llm_provider
+        try:
+            sentinel = type(
+                "FailOnCall", (),
+                {"__getattr__": lambda s, n: (_ for _ in ()).throw(
+                    AssertionError(f"LLM called: {n}")
+                )},
+            )()
+            rules_mod._llm_provider = sentinel
+            trans_mod._llm_provider = sentinel
+
+            ds = _ds_with_fields(
+                fields=[
+                    {"name": "[City]", "datatype": "string",
+                     "role": "dimension"},
+                ],
+                calc_fields=[{
+                    "name": "[Profit Ratio]",
+                    "formula": "SUM([Profit]) / SUM([Sales])",
+                    "datatype": "real",
+                    "role": "measure",
+                }],
+            )
+            # Should complete without triggering sentinel
+            build_deterministic_baseline(ds)
+        finally:
+            rules_mod._llm_provider = original_rules
+            trans_mod._llm_provider = original_trans

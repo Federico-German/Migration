@@ -1,0 +1,57 @@
+<?xml version='1.0' encoding='utf-8' ?>
+<workbook source-build='2023.1.0' source-platform='mac' version='21.2'>
+  <datasources>
+    <datasource caption='Sample Superstore' name='superstore' inline='true'>
+      <connection class='textscan' dbname='/data/superstore.csv' server='' />
+      <column datatype='string' name='[Category]' role='dimension' type='nominal' caption='Category' />
+      <column datatype='real' name='[Sales]' role='measure' type='quantitative' caption='Sales' />
+      <column datatype='real' name='[Profit]' role='measure' type='quantitative' caption='Profit' />
+      <column datatype='string' name='[Customer Name]' role='dimension' type='nominal' caption='Customer Name' />
+      <!-- Table calculations: all unsupported -->
+      <column datatype='real' name='[Window Sum Sales]' role='measure' type='quantitative' caption='Window Sum Sales'>
+        <calculation class='tableau' formula='WINDOW_SUM(SUM([Sales]))' />
+      </column>
+      <column datatype='integer' name='[Rank]' role='measure' type='quantitative' caption='Rank'>
+        <calculation class='tableau' formula='RANK(SUM([Sales]))' />
+      </column>
+      <column datatype='integer' name='[Index]' role='measure' type='quantitative' caption='Index'>
+        <calculation class='tableau' formula='INDEX()' />
+      </column>
+      <!-- LOD expressions: all high-risk -->
+      <column datatype='real' name='[Fixed Sales]' role='measure' type='quantitative' caption='Fixed Sales'>
+        <calculation class='tableau' formula='{FIXED [Category] : SUM([Sales])}' />
+      </column>
+      <column datatype='real' name='[Include Sales]' role='measure' type='quantitative' caption='Include Sales'>
+        <calculation class='tableau' formula='{INCLUDE [Customer Name] : SUM([Sales])}' />
+      </column>
+      <column datatype='real' name='[Exclude Profit]' role='measure' type='quantitative' caption='Exclude Profit'>
+        <calculation class='tableau' formula='{EXCLUDE [Category] : SUM([Profit])}' />
+      </column>
+    </datasource>
+  </datasources>
+  <worksheets>
+    <worksheet name='Unsupported Sheet'>
+      <table>
+        <view>
+          <datasources>
+            <datasource caption='Sample Superstore' name='superstore' />
+          </datasources>
+          <datasource-dependencies datasource='superstore'>
+            <column datatype='real' name='[Window Sum Sales]' role='measure' type='quantitative' />
+            <column datatype='real' name='[Fixed Sales]' role='measure' type='quantitative' />
+          </datasource-dependencies>
+        </view>
+        <style />
+      </table>
+    </worksheet>
+  </worksheets>
+  <dashboards>
+    <dashboard name='Unsupported Features Dashboard'>
+      <zones>
+        <zone type='layout-basic' w='1000' h='800'>
+          <zone type='worksheet' name='Unsupported Sheet' w='1000' h='800' />
+        </zone>
+      </zones>
+    </dashboard>
+  </dashboards>
+</workbook>

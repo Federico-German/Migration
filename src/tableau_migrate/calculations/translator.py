@@ -1,0 +1,212 @@
+"""Tableau formula translator: deterministic subset → SQL candidates."""
+from __future__ import annotations
+
+import re
+
+from tableau_migrate.calculations.translation_result import TranslationResult
+
+# Sentinel patched in tests to detect accidental LLM calls
+_llm_provider = None
+
+# ---------------------------------------------------------------------------
+# Pattern detection (reuse from classification)
+# ---------------------------------------------------------------------------
+
+_TABLE_CALC_RE = re.compile(
+    r"\b(RUNNING_TOTAL|WINDOW_SUM|WINDOW_AVG|WINDOW_MIN|WINDOW_MAX"
+    r"|RANK|RANK_UNIQUE|RANK_DENSE|RANK_MODIFIED|RANK_PERCENTILE"
+    r"|INDEX|SIZE|FIRST|LAST|LOOKUP|PREVIOUS_VALUE"
+    r"|SCRIPT_STR|SCRIPT_INT|SCRIPT_REAL|SCRIPT_BOOL)\s*\(",
+    re.IGNORECASE,
+)
+
+_LOD_RE = re.compile(r"\{\s*(FIXED|INCLUDE|EXCLUDE)\b", re.IGNORECASE)
+
+# SUM(x) / SUM(y)  aggregate ratio pattern
+_AGG_RATIO_RE = re.compile(
+    r"^SUM\(\s*(\[[^\]]+\])\s*\)\s*/\s*SUM\(\s*(\[[^\]]+\])\s*\)\s*$",
+    re.IGNORECASE,
+)
+
+# Simple row-level arithmetic:  [Field1] op [Field2]  (single operation)
+_ROW_ARITH_RE = re.compile(
+    r"^\s*(\[[^\]]+\])\s*([+\-*/])\s*(\[[^\]]+\])\s*$"
+)
+
+# Simple string concatenation:  [A] + "..." + [B]  (any combination)
+_STRING_CONCAT_RE = re.compile(
+    r'^((\[[^\]]+\]|"[^"]*")\s*\+\s*)+(\[[^\]]+\]|"[^"]*")\s*$'
+)
+
+# Simple IF/THEN/ELSE (non-nested)
+_IF_THEN_ELSE_RE = re.compile(
+    r"^IF\s+(.+?)\s+THEN\s+(.+?)\s+ELSE\s+(.+?)\s+END\s*$",
+    re.IGNORECASE | re.DOTALL,
+)
+
+# Valid SQL subset: only allows known-safe tokens (no raw SQL injection vectors)
+_VALID_SQL_RE = re.compile(
+    r"^[a-zA-Z0-9_\s\.\(\),'\"\+\-\*/=<>!%\|\&\^\~\n]+$"
+)
+
+
+def _field_name_to_sql(bracket_name: str) -> str:
+    """Convert [Field Name] to a SQL column reference."""
+    inner = bracket_name.strip("[]")
+    return re.sub(r"[^a-z0-9_]", "_", inner.lower()).strip("_")
+
+
+_INVALID_SQL_RE = re.compile(r"<<<|>>>|--.*--|;.*;")
+
+
+def _validate_sql(sql: str) -> bool:
+    """Basic sanity check that a SQL string doesn't contain obvious garbage."""
+    if _INVALID_SQL_RE.search(sql):
+        return False
+    return bool(_VALID_SQL_RE.match(sql.strip()))
+
+
+def translate_formula(
+    formula: str,
+    llm_enabled: bool = False,
+) -> TranslationResult:
+    """Translate a Tableau calculated-field formula to a SQL candidate.
+
+    Deterministic rules are applied first. LLM is only consulted when
+    ``llm_enabled=True`` AND the formula is not table-calc/LOD (those remain
+    unsupported regardless of LLM confidence).
+
+    Args:
+        formula: Raw Tableau formula string.
+        llm_enabled: Whether the LLM provider may be called for ambiguous cases.
+
+    Returns:
+        A TranslationResult with status, optional SQL candidate, and metadata.
+    """
+    stripped = formula.strip()
+
+    # --- Hard-reject: table calculations (LLM cannot override) ---
+    if _TABLE_CALC_RE.search(stripped):
+        llm_suggestion = None
+        if llm_enabled and _llm_provider is not None:
+            raw = _llm_provider.suggest_translation(stripped)
+            llm_suggestion = raw.get("sql")
+        return TranslationResult(
+            status="needs_human_review",
+            sql_candidate=None,
+            is_high_risk=True,
+            reason=(
+                "Formula contains a table calculation function; "
+                "cannot be safely translated to SQL."
+            ),
+            llm_suggestion=llm_suggestion,
+        )
+
+    # --- Hard-reject: LOD expressions ---
+    if _LOD_RE.search(stripped):
+        return TranslationResult(
+            status="needs_human_review",
+            sql_candidate=None,
+            is_high_risk=True,
+            reason=(
+                "Formula contains a LOD expression (FIXED/INCLUDE/EXCLUDE); "
+                "high-risk, requires human review."
+            ),
+        )
+
+    # --- Aggregate ratio: SUM(x) / SUM(y) ---
+    m = _AGG_RATIO_RE.match(stripped)
+    if m:
+        num = _field_name_to_sql(m.group(1))
+        den = _field_name_to_sql(m.group(2))
+        sql = f"SUM({num}) / NULLIF(SUM({den}), 0)"
+        return TranslationResult(
+            status="supported",
+            sql_candidate=sql,
+            reason="Aggregate ratio translated with NULLIF denominator protection.",
+        )
+
+    # --- Simple IF/THEN/ELSE ---
+    m = _IF_THEN_ELSE_RE.match(stripped)
+    if m:
+        condition = _translate_condition(m.group(1).strip())
+        then_val = _translate_value(m.group(2).strip())
+        else_val = _translate_value(m.group(3).strip())
+        sql = f"CASE WHEN {condition} THEN {then_val} ELSE {else_val} END"
+        return TranslationResult(
+            status="supported",
+            sql_candidate=sql,
+            reason="Simple IF/THEN/ELSE translated to CASE WHEN.",
+        )
+
+    # --- String concatenation ---
+    if _STRING_CONCAT_RE.match(stripped):
+        parts = re.split(r"\s*\+\s*", stripped)
+        sql_parts = []
+        for part in parts:
+            part = part.strip()
+            if part.startswith("["):
+                sql_parts.append(_field_name_to_sql(part))
+            else:
+                sql_parts.append(part)
+        sql = "CONCAT(" + ", ".join(sql_parts) + ")"
+        return TranslationResult(
+            status="supported",
+            sql_candidate=sql,
+            reason="String concatenation translated to CONCAT.",
+        )
+
+    # --- Row-level arithmetic: [A] op [B] ---
+    m = _ROW_ARITH_RE.match(stripped)
+    if m:
+        left = _field_name_to_sql(m.group(1))
+        op = m.group(2)
+        right = _field_name_to_sql(m.group(3))
+        sql = f"{left} {op} {right}"
+        return TranslationResult(
+            status="supported",
+            sql_candidate=sql,
+            reason="Simple row-level arithmetic translated directly.",
+        )
+
+    # --- LLM fallback for genuinely ambiguous supported-looking formulas ---
+    if llm_enabled and _llm_provider is not None:
+        raw = _llm_provider.suggest_translation(stripped)
+        llm_sql = raw.get("sql", "")
+        if llm_sql and _validate_sql(llm_sql):
+            return TranslationResult(
+                status="supported",
+                sql_candidate=llm_sql,
+                reason="LLM-suggested translation passed validation.",
+            )
+        return TranslationResult(
+            status="needs_human_review",
+            sql_candidate=None,
+            reason="LLM suggestion failed SQL validation.",
+            warning="LLM returned malformed or invalid SQL; field requires review.",
+        )
+
+    # --- Fallback ---
+    return TranslationResult(
+        status="needs_human_review",
+        sql_candidate=None,
+        reason="Formula could not be translated deterministically.",
+    )
+
+
+def _translate_condition(expr: str) -> str:
+    """Lightly translate a Tableau condition expression to SQL."""
+    # Replace [FieldName] with sql column refs
+    return re.sub(
+        r"\[([^\]]+)\]",
+        lambda m: _field_name_to_sql(f"[{m.group(1)}]"),
+        expr,
+    )
+
+
+def _translate_value(expr: str) -> str:
+    """Translate a THEN/ELSE value: field ref or quoted string."""
+    expr = expr.strip()
+    if expr.startswith("["):
+        return _field_name_to_sql(expr)
+    return expr

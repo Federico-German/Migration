@@ -1,0 +1,45 @@
+## ADDED Requirements
+
+### Requirement: Translate the supported subset of Tableau calculated fields
+
+The system SHALL detect and translate the following subset of Tableau calculated fields into SQL or LookML candidates: simple arithmetic, simple string concatenation, simple date truncation, simple aggregate ratios (numerator and denominator both `SUM`-like), and basic `IF/THEN/ELSE` for non-nested cases.
+
+#### Scenario: Aggregate ratio with divide-by-zero protection
+- **WHEN** a calculated field is `SUM([Profit]) / SUM([Sales])`
+- **THEN** the system produces a candidate SQL expression equivalent to `SUM(profit) / NULLIF(SUM(sales), 0)` (or the configured `divide_by_zero_behavior`) and records the source formula
+
+#### Scenario: Simple row-level arithmetic
+- **WHEN** a calculated field is a row-level arithmetic expression over existing fields
+- **THEN** the system produces a SQL candidate referencing the normalized field identifiers
+
+#### Scenario: Simple IF/THEN/ELSE
+- **WHEN** a calculated field is a non-nested `IF [field] THEN value1 ELSE value2 END`
+- **THEN** the system produces a `CASE WHEN ... THEN ... ELSE ... END` candidate
+
+### Requirement: Detect and isolate unsupported and high-risk calculations
+
+The system SHALL detect Tableau table calculations, complex or nested LOD expressions, calculations dependent on Tableau-specific addressing or partitioning behavior, and visual-level calculations, and SHALL mark them as `unsupported` or `needs_human_review` without emitting LookML for them.
+
+#### Scenario: Table calculation is marked unsupported
+- **WHEN** a calculated field uses a Tableau table-calculation function (e.g., `WINDOW_SUM`, `RUNNING_TOTAL`, `RANK`, `INDEX`)
+- **THEN** the system marks it as `unsupported` or `needs_human_review` and records `reason` referencing the offending construct
+
+#### Scenario: LOD expression is detected as high risk
+- **WHEN** a calculated field uses `{FIXED}`, `{INCLUDE}`, or `{EXCLUDE}` syntax
+- **THEN** the system detects it, classifies it as high risk, and marks it as `needs_human_review` (auto mode) or emits a structured decision request (assisted mode)
+
+#### Scenario: Unsupported calculation never produces valid LookML
+- **WHEN** a calculation is marked `unsupported`
+- **THEN** no LookML dimension, measure, or dimension group is generated for it, and an entry is added to the unsupported features report
+
+### Requirement: LLM suggestions cannot bypass unsupported-feature safeguards
+
+The system SHALL treat OpenAI-suggested translations as candidates only; SHALL re-validate them against the supported subset; and SHALL refuse to emit LookML for any candidate that maps to an unsupported construct, regardless of LLM confidence.
+
+#### Scenario: LLM-suggested translation for a table calculation
+- **WHEN** OpenAI suggests a SQL translation for a field that the deterministic detector classified as a table calculation
+- **THEN** the system still records the field as `needs_human_review`, does not emit LookML, and records the LLM suggestion in the decision log for human inspection
+
+#### Scenario: Malformed LLM SQL output
+- **WHEN** OpenAI returns SQL that fails the deterministic parse validation
+- **THEN** the field falls back to `needs_human_review`, a warning is recorded, and no LookML is generated

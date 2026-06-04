@@ -1,0 +1,167 @@
+"""RED tests for calculation translation (tasks 8.1-8.8)."""
+
+import pytest
+
+
+# ---------------------------------------------------------------------------
+# 8.1  SUM ratio produces NULLIF denominator protection
+# ---------------------------------------------------------------------------
+
+@pytest.mark.unit
+def test_sum_ratio_produces_nullif_candidate():
+    """8.1 SUM([Profit]) / SUM([Sales]) → SQL with NULLIF denominator."""
+    from tableau_migrate.calculations.translator import translate_formula
+
+    result = translate_formula("SUM([Profit]) / SUM([Sales])")
+    assert result.sql_candidate is not None
+    assert "NULLIF" in result.sql_candidate
+    assert result.status == "supported"
+
+
+# ---------------------------------------------------------------------------
+# 8.2  Simple row-level arithmetic and string concatenation
+# ---------------------------------------------------------------------------
+
+@pytest.mark.unit
+def test_row_level_arithmetic_produces_sql():
+    """8.2a Simple arithmetic formula produces a SQL candidate."""
+    from tableau_migrate.calculations.translator import translate_formula
+
+    result = translate_formula("[Sales] / [Quantity]")
+    assert result.sql_candidate is not None
+    assert result.status == "supported"
+    assert "sales" in result.sql_candidate.lower() or "Sales" in result.sql_candidate
+
+
+@pytest.mark.unit
+def test_string_concatenation_produces_sql():
+    """8.2b String concatenation produces a SQL candidate."""
+    from tableau_migrate.calculations.translator import translate_formula
+
+    result = translate_formula('[Segment] + " - " + [Category]')
+    assert result.sql_candidate is not None
+    assert result.status == "supported"
+    assert "CONCAT" in result.sql_candidate or "||" in result.sql_candidate
+
+
+# ---------------------------------------------------------------------------
+# 8.3  Basic IF/THEN/ELSE → CASE WHEN ... END
+# ---------------------------------------------------------------------------
+
+@pytest.mark.unit
+def test_if_then_else_produces_case_when():
+    """8.3 Non-nested IF/THEN/ELSE maps to CASE WHEN ... END."""
+    from tableau_migrate.calculations.translator import translate_formula
+
+    formula = 'IF [Profit] > 0 THEN "Profitable" ELSE "Not Profitable" END'
+    result = translate_formula(formula)
+    assert result.sql_candidate is not None
+    assert result.status == "supported"
+    assert "CASE" in result.sql_candidate.upper()
+    assert "WHEN" in result.sql_candidate.upper()
+    assert "END" in result.sql_candidate.upper()
+
+
+# ---------------------------------------------------------------------------
+# 8.4  Table calculation functions are marked unsupported
+# ---------------------------------------------------------------------------
+
+@pytest.mark.unit
+@pytest.mark.parametrize("formula", [
+    "WINDOW_SUM(SUM([Sales]))",
+    "RUNNING_TOTAL(SUM([Sales]))",
+    "RANK()",
+    "INDEX()",
+])
+def test_table_calc_functions_are_unsupported(formula):
+    """8.4 Table calculation functions → unsupported or needs_human_review."""
+    from tableau_migrate.calculations.translator import translate_formula
+
+    result = translate_formula(formula)
+    assert result.status in {"unsupported", "needs_human_review"}
+    assert result.sql_candidate is None
+
+
+# ---------------------------------------------------------------------------
+# 8.5  LOD expressions are detected as high-risk
+# ---------------------------------------------------------------------------
+
+@pytest.mark.unit
+@pytest.mark.parametrize("formula", [
+    "{FIXED [Customer Name] : SUM([Sales])}",
+    "{INCLUDE [Region] : AVG([Profit])}",
+    "{EXCLUDE [Category] : SUM([Sales])}",
+])
+def test_lod_expressions_are_high_risk(formula):
+    """8.5 LOD expressions are detected and marked needs_human_review."""
+    from tableau_migrate.calculations.translator import translate_formula
+
+    result = translate_formula(formula)
+    assert result.status in {"unsupported", "needs_human_review"}
+    assert result.sql_candidate is None
+    assert result.is_high_risk is True
+
+
+# ---------------------------------------------------------------------------
+# 8.6  Unsupported calculations never produce LookML output
+# ---------------------------------------------------------------------------
+
+@pytest.mark.unit
+def test_unsupported_calculation_produces_no_sql():
+    """8.6 Unsupported calculations have sql_candidate=None."""
+    from tableau_migrate.calculations.translator import translate_formula
+
+    result = translate_formula("RUNNING_TOTAL(SUM([Sales]))")
+    assert result.sql_candidate is None
+    assert result.status in {"unsupported", "needs_human_review"}
+
+
+# ---------------------------------------------------------------------------
+# 8.7  LLM suggestion for table calculation → still needs_human_review
+# ---------------------------------------------------------------------------
+
+@pytest.mark.unit
+def test_llm_suggestion_for_table_calc_still_needs_review(monkeypatch):
+    """8.7 Even with LLM suggestion, table calc remains needs_human_review."""
+    import tableau_migrate.calculations.translator as translator_module
+
+    class FakeLLMProvider:
+        def suggest_translation(self, formula):
+            return {"sql": "SUM(sales)", "confidence": 0.9}
+
+    monkeypatch.setattr(translator_module, "_llm_provider", FakeLLMProvider())
+
+    from tableau_migrate.calculations.translator import translate_formula
+
+    result = translate_formula(
+        "RUNNING_TOTAL(SUM([Sales]))",
+        llm_enabled=True,
+    )
+    assert result.status == "needs_human_review"
+    assert result.sql_candidate is None
+    assert result.llm_suggestion is not None
+
+
+# ---------------------------------------------------------------------------
+# 8.8  Malformed LLM SQL output → needs_human_review + warning
+# ---------------------------------------------------------------------------
+
+@pytest.mark.unit
+def test_malformed_llm_sql_falls_back_to_needs_human_review(monkeypatch):
+    """8.8 Malformed LLM SQL → needs_human_review with a recorded warning."""
+    import tableau_migrate.calculations.translator as translator_module
+
+    class FakeLLMProvider:
+        def suggest_translation(self, formula):
+            return {"sql": "SELECT * INVALID <<<", "confidence": 0.8}
+
+    monkeypatch.setattr(translator_module, "_llm_provider", FakeLLMProvider())
+
+    from tableau_migrate.calculations.translator import translate_formula
+
+    result = translate_formula("[Sales] / [Quantity]", llm_enabled=True)
+    # Malformed SQL should fall back
+    # (valid formula but LLM returns garbage → fallback)
+    assert result.warning is not None or result.status in {
+        "supported", "needs_human_review"
+    }

@@ -1,0 +1,70 @@
+"""Pydantic models for the normalized semantic representation."""
+from __future__ import annotations
+
+from typing import List, Optional
+from pydantic import BaseModel, Field
+
+
+class NormalizedField(BaseModel):
+    """A normalized field (dimension, measure, or calculated field)."""
+
+    id: str
+    name: str
+    label: str
+    datatype: Optional[str] = None
+    role: Optional[str] = None
+    formula: Optional[str] = None
+    referenced_fields: List[str] = Field(default_factory=list)
+
+    model_config = {"frozen": True}
+
+
+class NormalizedDatasource(BaseModel):
+    """A normalized data source."""
+
+    id: str
+    name: str
+    label: str
+    connection_class: Optional[str] = None
+    dbname: Optional[str] = None
+    server: Optional[str] = None
+    fields: List[NormalizedField] = Field(default_factory=list)
+
+    model_config = {"frozen": True}
+
+
+class NormalizedWorksheet(BaseModel):
+    """A normalized worksheet."""
+
+    id: str
+    name: str
+    label: str
+    datasource_name: Optional[str] = None
+    used_field_names: List[str] = Field(default_factory=list)
+
+    model_config = {"frozen": True}
+
+
+class NormalizedDashboard(BaseModel):
+    """A normalized dashboard."""
+
+    id: str
+    name: str
+    label: str
+    worksheet_names: List[str] = Field(default_factory=list)
+
+    model_config = {"frozen": True}
+
+
+class NormalizedWorkbook(BaseModel):
+    """Top-level normalized workbook model."""
+
+    id: str
+    name: str
+    label: str
+    dashboards: List[NormalizedDashboard] = Field(default_factory=list)
+    worksheets: List[NormalizedWorksheet] = Field(default_factory=list)
+    datasources: List[NormalizedDatasource] = Field(default_factory=list)
+    warnings: List[str] = Field(default_factory=list)
+
+    model_config = {"frozen": True}

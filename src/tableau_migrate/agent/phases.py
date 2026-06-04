@@ -1,0 +1,333 @@
+"""Phase node functions for the LangGraph migration agent.
+
+Each function implements one phase of the migration:
+  ingest → analyze → generate → validate
+
+Phase functions are pure state-in / state-out transforms. They are called
+by LangGraph as node functions.
+"""
+from __future__ import annotations
+
+import json
+import logging
+import time
+from typing import Any
+
+from tableau_migrate.agent.baseline import build_deterministic_baseline
+from tableau_migrate.agent.llm import build_chat_model
+from tableau_migrate.agent.mcp import get_analyze_tools, get_generate_tools
+from tableau_migrate.agent.prompts import get_system_prompt
+from tableau_migrate.agent.react import _run_react_loop
+from tableau_migrate.agent.reasoning import create_reasoning_record
+from tableau_migrate.agent.schemas import EnrichedSemanticModel
+from tableau_migrate.agent.tools import (
+    read_twb_file,
+    validate_lookml_syntax,
+)
+
+logger = logging.getLogger(__name__)
+
+
+def run_ingest_phase(state: dict[str, Any]) -> dict[str, Any]:
+    """Ingest phase: parse the Tableau workbook and store raw inventory.
+
+    Calls ``read_twb_file`` with ``state["input_path"]`` and stores the
+    result in ``raw_inventory``.
+
+    Returns:
+        Partial state update with ``raw_inventory`` populated.
+    """
+    logger = state.get("config", {}).get("run_logger")
+    t0 = time.perf_counter()
+    if logger:
+        logger.emit({"event": "phase_start", "phase": "ingest"})
+
+    path = state.get("input_path", "")
+    inventory = read_twb_file(path)
+
+    duration_ms = int((time.perf_counter() - t0) * 1000)
+    if logger:
+        logger.emit({
+            "event": "phase_end",
+            "phase": "ingest",
+            "duration_ms": duration_ms,
+        })
+    return {"raw_inventory": inventory}
+
+
+def run_analyze_phase(state: dict[str, Any]) -> dict[str, Any]:
+    """Analyze phase: deterministic baseline + LLM enrichment.
+
+    For each datasource in the raw inventory:
+    1. Build a deterministic baseline model (no LLM).
+    2. Seed the ReAct store with the baseline.
+    3. Run a ReAct loop so the LLM can enrich the baseline.
+    4. Validate the store model; fall back to baseline on failure.
+    5. Append a ``ReasoningRecord`` to the reasoning log.
+
+    Merges all per-datasource views into one combined semantic model.
+
+    Returns:
+        Partial state update with ``semantic_model`` and ``reasoning_log``.
+    """
+    run_logger = state.get("config", {}).get("run_logger")
+    t0 = time.perf_counter()
+    if run_logger:
+        run_logger.emit({"event": "phase_start", "phase": "analyze"})
+
+    llm = state.get("config", {}).get("llm") or build_chat_model()
+    raw_inventory: dict[str, Any] = state.get("raw_inventory", {})
+    datasources: list[dict] = raw_inventory.get("datasources", [])
+
+    system_prompt = get_system_prompt("analyze")
+    reasoning_log: list[dict] = []
+    all_views: list[dict] = []
+    all_relationships: list[dict] = []
+    all_warnings: list[str] = []
+
+    for ds in datasources:
+        ds_name = ds.get("name", "unknown")
+
+        # 1. Build deterministic baseline — always succeeds
+        baseline = build_deterministic_baseline(ds)
+        baseline_dump = baseline
+
+        # Count fields for user message summary
+        baseline_fields = baseline.get("views", [{}])[0].get(
+            "fields", []
+        ) if baseline.get("views") else []
+        n_classified = sum(
+            1 for f in baseline_fields
+            if not f.get("needs_human_review", False)
+        )
+        n_review = len(baseline_fields) - n_classified
+
+        # 2. Seed the store with the baseline
+        store: dict = {"model": baseline_dump}
+        tools = get_analyze_tools(store)
+
+        # 3. Build user message with baseline stats summary
+        user_msg = (
+            f"Enrich the semantic model for datasource '{ds_name}'.\n"
+            f"A deterministic baseline has been pre-loaded: "
+            f"{n_classified} fields classified, "
+            f"{n_review} needing review.\n"
+            f"Read the baseline with read_semantic_model, enrich it, "
+            f"then call update_semantic_model with the enriched model."
+        )
+
+        react_result = _run_react_loop(
+            llm=llm,
+            tools=tools,
+            system_prompt=system_prompt,
+            user_message=user_msg,
+            max_iterations=8,
+            logger=run_logger,
+            phase="analyze",
+            context=ds_name,
+        )
+
+        # 4. Prefer store model (LLM-enriched); fall back to baseline
+        ds_dump = None
+        store_model = store.get("model", {})
+        if store_model and store_model.get("views"):
+            try:
+                enriched = EnrichedSemanticModel(**store_model)
+                ds_dump = enriched.model_dump()
+            except Exception as exc:
+                logger.warning(
+                    "Store model validation failed for %r: %s",
+                    ds_name, exc,
+                )
+                if run_logger:
+                    run_logger.emit({
+                        "event": "analyze_store_validation_error",
+                        "datasource": ds_name,
+                        "error": str(exc),
+                    })
+
+        if ds_dump is None or not ds_dump.get("views"):
+            # Fall back to deterministic baseline
+            ds_dump = baseline_dump
+            reasoning_chain = [
+                f"LLM enrichment produced no valid views for '{ds_name}'.",
+                "Falling back to deterministic baseline.",
+            ]
+            confidence = 0.5
+        else:
+            reasoning_chain = [
+                f"Ran ReAct loop for datasource '{ds_name}'.",
+                "Used LLM-enriched model from store.",
+                f"Found {len(ds_dump.get('views', []))} view(s).",
+            ]
+            confidence = 0.85
+
+        all_views.extend(ds_dump.get("views", []))
+        all_relationships.extend(ds_dump.get("relationships", []))
+        all_warnings.extend(ds_dump.get("warnings", []))
+
+        record = create_reasoning_record(
+            phase="analyze",
+            decision=f"semantic analysis for datasource '{ds_name}'",
+            reasoning_chain=reasoning_chain,
+            alternatives_considered=[],
+            confidence=confidence,
+            token_usage=react_result["token_usage"],
+        )
+        reasoning_log.append(dict(record))
+
+    semantic_model = {
+        "views": all_views,
+        "relationships": all_relationships,
+        "warnings": all_warnings,
+    }
+
+    duration_ms = int((time.perf_counter() - t0) * 1000)
+    if run_logger:
+        run_logger.emit({
+            "event": "phase_end",
+            "phase": "analyze",
+            "duration_ms": duration_ms,
+        })
+    return {
+        "semantic_model": semantic_model,
+        "reasoning_log": reasoning_log,
+    }
+
+
+def run_generate_phase(state: dict[str, Any]) -> dict[str, Any]:
+    """Generate phase: LLM-driven LookML generation.
+
+    For each view in the semantic model:
+    1. Run a ReAct loop allowing write/validate tool calls.
+    2. Collect written artifacts via the closure dict.
+    3. Append a ``ReasoningRecord`` per view.
+
+    Returns:
+        Partial state update with ``generated_artifacts`` and
+        ``reasoning_log`` entries.
+    """
+    logger = state.get("config", {}).get("run_logger")
+    t0 = time.perf_counter()
+    if logger:
+        logger.emit({"event": "phase_start", "phase": "generate"})
+
+    llm = state.get("config", {}).get("llm") or build_chat_model()
+    semantic_model: dict[str, Any] = state.get("semantic_model", {})
+    output_dir: str = state.get("output_dir", "/tmp/lookml_output")
+    refinement_feedback: str = state.get("refinement_feedback", "")
+
+    views: list[dict] = semantic_model.get("views", [])
+    system_prompt = get_system_prompt("generate")
+    artifacts: dict[str, str] = {}
+    reasoning_log: list[dict] = []
+
+    for view in views:
+        view_name = view.get("name", "unknown")
+        tools = get_generate_tools(artifacts)
+
+        output_path = f"{output_dir}/{view_name}.view.lkml"
+
+        feedback_section = ""
+        if refinement_feedback:
+            feedback_section = (
+                f"\n\nRefinement feedback from validator:\n{refinement_feedback}"
+            )
+
+        user_msg = (
+            f"Generate a LookML view file for view '{view_name}'.\n\n"
+            f"REQUIRED ACTION: Call write_lookml_file with:\n"
+            f"  path = \"{output_path}\"\n"
+            f"  content = <the complete LookML view block>\n\n"
+            f"Semantic model for this view:\n"
+            + json.dumps(view, indent=2, default=str)
+            + feedback_section
+        )
+
+        react_result = _run_react_loop(
+            llm=llm,
+            tools=tools,
+            system_prompt=system_prompt,
+            user_message=user_msg,
+            max_iterations=8,
+            logger=logger,
+            phase="generate",
+            context=view_name,
+        )
+
+        record = create_reasoning_record(
+            phase="generate",
+            decision=f"LookML generation for view '{view_name}'",
+            reasoning_chain=[
+                f"Ran ReAct loop for view '{view_name}'.",
+                f"Artifacts written: {list(artifacts.keys())}.",
+            ],
+            alternatives_considered=[],
+            confidence=0.85,
+            token_usage=react_result["token_usage"],
+        )
+        reasoning_log.append(dict(record))
+
+    duration_ms = int((time.perf_counter() - t0) * 1000)
+    if logger:
+        logger.emit({
+            "event": "phase_end",
+            "phase": "generate",
+            "duration_ms": duration_ms,
+        })
+    return {
+        "generated_artifacts": artifacts,
+        "migration_plan": {"views_generated": len(views)},
+        "reasoning_log": reasoning_log,
+    }
+
+
+def run_validate_phase(state: dict[str, Any]) -> dict[str, Any]:
+    """Validate phase: check generated LookML for syntax errors.
+
+    Validates each artifact in ``generated_artifacts`` using
+    ``validate_lookml_syntax``. Sets ``needs_refinement`` and
+    ``refinement_feedback`` accordingly, and increments ``refinement_count``
+    if issues are found.
+
+    Returns:
+        Partial state update with ``validation_results``, ``needs_refinement``,
+        ``refinement_feedback``, and ``refinement_count``.
+    """
+    logger = state.get("config", {}).get("run_logger")
+    t0 = time.perf_counter()
+    if logger:
+        logger.emit({"event": "phase_start", "phase": "validate"})
+
+    artifacts: dict[str, str] = state.get("generated_artifacts", {})
+    current_count: int = state.get("refinement_count", 0)
+
+    results = []
+    all_errors: list[str] = []
+
+    for filename, content in artifacts.items():
+        check = validate_lookml_syntax(content)
+        results.append({"file": filename, **check})
+        if not check["valid"]:
+            for err in check.get("errors", []):
+                all_errors.append(f"{filename}: {err}")
+
+    needs_refinement = len(all_errors) > 0
+    feedback = "\n".join(all_errors) if all_errors else ""
+    new_count = (current_count + 1) if needs_refinement else current_count
+
+    duration_ms = int((time.perf_counter() - t0) * 1000)
+    if logger:
+        logger.emit({
+            "event": "phase_end",
+            "phase": "validate",
+            "duration_ms": duration_ms,
+            "files_checked": len(artifacts),
+            "errors_found": len(all_errors),
+        })
+    return {
+        "validation_results": results,
+        "needs_refinement": needs_refinement,
+        "refinement_feedback": feedback,
+        "refinement_count": new_count,
+    }

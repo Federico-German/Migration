@@ -1,0 +1,49 @@
+## ADDED Requirements
+
+### Requirement: Provide analyze, migrate, and validate commands
+
+The system SHALL expose a CLI named `tableau-migrate` with at least the subcommands `analyze`, `migrate`, and `validate`.
+
+#### Scenario: analyze subcommand
+- **WHEN** the user runs `tableau-migrate analyze <input.twb> --output <dir>`
+- **THEN** the CLI runs the ingestion, inventory, normalization, and semantic-graph stages and writes `inventory.json`, `normalized_semantic_model.json`, and `semantic_graph.json` under `<dir>` without generating LookML
+
+#### Scenario: migrate subcommand in auto mode
+- **WHEN** the user runs `tableau-migrate migrate <input> --target lookml --mode auto --output <dir>`
+- **THEN** the CLI runs the full pipeline end-to-end without pausing and writes all required artifacts under `<dir>`
+
+#### Scenario: migrate subcommand in assisted mode
+- **WHEN** the user runs `tableau-migrate migrate <input> --target lookml --mode assisted --output <dir>`
+- **THEN** the CLI runs the full pipeline until a decision request is emitted (or completion), writes pending decision requests under `<dir>/decisions/pending/`, and exits with a documented non-zero exit code that distinguishes "paused for decision" from "error"
+
+#### Scenario: validate subcommand
+- **WHEN** the user runs `tableau-migrate validate <output-dir>`
+- **THEN** the CLI runs the validation framework against `<output-dir>` and writes `reports/validation_report.md` under that directory
+
+### Requirement: Support output directory and config file selection
+
+The system SHALL accept an `--output <dir>` parameter (required for analyze and migrate) and an optional `--config <path>` parameter.
+
+#### Scenario: Output directory is created if missing
+- **WHEN** `--output` references a non-existent directory
+- **THEN** the CLI creates the directory before writing artifacts
+
+#### Scenario: Config file overrides defaults
+- **WHEN** `--config <path>` is supplied
+- **THEN** values from the YAML config override the documented defaults; values not present fall back to the defaults
+
+### Requirement: Reject unsupported migration targets
+
+The system SHALL accept only `lookml` as the value for `--target` in this POC and SHALL return a structured error for any other value.
+
+#### Scenario: Unsupported target rejected
+- **WHEN** the user runs `tableau-migrate migrate <input> --target dbt --output <dir>`
+- **THEN** the CLI returns a structured error and does not start the workflow
+
+### Requirement: Exit codes are documented and stable
+
+The system SHALL use distinct, documented exit codes for: success, configuration error, ingestion error, validation failure, and assisted-mode paused-for-decision.
+
+#### Scenario: Distinct exit codes
+- **WHEN** each of the listed conditions occurs
+- **THEN** the CLI exits with the documented numeric exit code for that condition

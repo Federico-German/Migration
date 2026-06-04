@@ -1,0 +1,202 @@
+"""RED tests for workbook inventory extraction (tasks 4.1-4.7)."""
+
+import pytest
+
+
+# ---------------------------------------------------------------------------
+# 4.1  Dashboards, worksheets, and data sources appear in the inventory
+# ---------------------------------------------------------------------------
+
+@pytest.mark.unit
+def test_inventory_contains_dashboards(simple_workbook_path):
+    """4.1a Dashboards from simple_workbook.twb appear in the inventory."""
+    from tableau_migrate.ingestion.loader import load_workbook
+    from tableau_migrate.inventory.extractor import extract_inventory
+
+    doc = load_workbook(simple_workbook_path)
+    inv = extract_inventory(doc)
+
+    assert len(inv.dashboards) == 1
+    assert inv.dashboards[0].name == "Executive Overview"
+
+
+@pytest.mark.unit
+def test_inventory_contains_worksheets(simple_workbook_path):
+    """4.1b Worksheets from simple_workbook.twb appear in the inventory."""
+    from tableau_migrate.ingestion.loader import load_workbook
+    from tableau_migrate.inventory.extractor import extract_inventory
+
+    doc = load_workbook(simple_workbook_path)
+    inv = extract_inventory(doc)
+
+    worksheet_names = [ws.name for ws in inv.worksheets]
+    assert "Sales by Category" in worksheet_names
+    assert "Profit Overview" in worksheet_names
+
+
+@pytest.mark.unit
+def test_inventory_contains_datasources(simple_workbook_path):
+    """4.1c Data sources from simple_workbook.twb appear in the inventory."""
+    from tableau_migrate.ingestion.loader import load_workbook
+    from tableau_migrate.inventory.extractor import extract_inventory
+
+    doc = load_workbook(simple_workbook_path)
+    inv = extract_inventory(doc)
+
+    assert len(inv.datasources) >= 1
+    ds_names = [ds.name for ds in inv.datasources]
+    assert "superstore" in ds_names
+
+
+# ---------------------------------------------------------------------------
+# 4.2  Calculated field formulas and dependencies are extracted
+# ---------------------------------------------------------------------------
+
+@pytest.mark.unit
+def test_calculated_fields_have_formula(workbook_with_calculations_path):
+    """4.2a Calculated fields include their formula text."""
+    from tableau_migrate.ingestion.loader import load_workbook
+    from tableau_migrate.inventory.extractor import extract_inventory
+
+    doc = load_workbook(workbook_with_calculations_path)
+    inv = extract_inventory(doc)
+
+    all_calcs = [
+        f for ds in inv.datasources for f in ds.calculated_fields
+    ]
+    assert len(all_calcs) >= 1
+    formulas = [c.formula for c in all_calcs]
+    assert any("SUM([Profit])" in f for f in formulas)
+
+
+@pytest.mark.unit
+def test_calculated_fields_have_dependencies(workbook_with_calculations_path):
+    """4.2b Calculated fields record referenced source fields."""
+    from tableau_migrate.ingestion.loader import load_workbook
+    from tableau_migrate.inventory.extractor import extract_inventory
+
+    doc = load_workbook(workbook_with_calculations_path)
+    inv = extract_inventory(doc)
+
+    all_calcs = [
+        f for ds in inv.datasources for f in ds.calculated_fields
+    ]
+    # At least one calculated field should have referenced fields recorded
+    assert any(len(c.referenced_fields) > 0 for c in all_calcs)
+
+
+# ---------------------------------------------------------------------------
+# 4.3  Field-to-worksheet and worksheet-to-dashboard usage edges
+# ---------------------------------------------------------------------------
+
+@pytest.mark.unit
+def test_field_to_worksheet_usage_edges(simple_workbook_path):
+    """4.3a Fields used in a worksheet are recorded in the inventory."""
+    from tableau_migrate.ingestion.loader import load_workbook
+    from tableau_migrate.inventory.extractor import extract_inventory
+
+    doc = load_workbook(simple_workbook_path)
+    inv = extract_inventory(doc)
+
+    ws = next(w for w in inv.worksheets if w.name == "Sales by Category")
+    assert len(ws.used_fields) >= 1
+    field_names = [f.name for f in ws.used_fields]
+    assert "[Category]" in field_names or "[Sales]" in field_names
+
+
+@pytest.mark.unit
+def test_worksheet_to_dashboard_usage_edges(simple_workbook_path):
+    """4.3b Worksheets contained in a dashboard are recorded in the inventory."""
+    from tableau_migrate.ingestion.loader import load_workbook
+    from tableau_migrate.inventory.extractor import extract_inventory
+
+    doc = load_workbook(simple_workbook_path)
+    inv = extract_inventory(doc)
+
+    dashboard = inv.dashboards[0]
+    contained_names = [w.name for w in dashboard.worksheets]
+    assert "Sales by Category" in contained_names
+    assert "Profit Overview" in contained_names
+
+
+# ---------------------------------------------------------------------------
+# 4.4  Missing optional metadata produces structured warnings without failing
+# ---------------------------------------------------------------------------
+
+@pytest.mark.unit
+def test_missing_optional_metadata_produces_warnings(tmp_path):
+    """4.4 Missing optional metadata records warnings but does not fail."""
+    from tableau_migrate.tableau_parser.parser import parse_xml
+    from tableau_migrate.inventory.extractor import extract_inventory
+
+    # Minimal workbook with no dashboards or worksheets — just a datasource
+    minimal_xml = b"""<?xml version='1.0' encoding='utf-8' ?>
+<workbook source-build='2023.1.0' version='21.2'>
+  <datasources>
+    <datasource name='minimal_ds' inline='true'>
+      <connection class='textscan' dbname='/data/x.csv' />
+    </datasource>
+  </datasources>
+</workbook>"""
+    doc = parse_xml(minimal_xml, source_path="minimal.twb")
+    inv = extract_inventory(doc)
+
+    # Should succeed; warnings are acceptable
+    assert inv is not None
+    assert isinstance(inv.warnings, list)
+
+
+# ---------------------------------------------------------------------------
+# 4.5  Inventory extraction is deterministic across two runs
+# ---------------------------------------------------------------------------
+
+@pytest.mark.unit
+def test_inventory_extraction_is_deterministic(simple_workbook_path):
+    """4.5 Extracting inventory twice on the same document produces equal results."""
+    from tableau_migrate.ingestion.loader import load_workbook
+    from tableau_migrate.inventory.extractor import extract_inventory
+
+    doc = load_workbook(simple_workbook_path)
+    inv1 = extract_inventory(doc)
+    inv2 = extract_inventory(doc)
+
+    assert inv1 == inv2
+
+
+# ---------------------------------------------------------------------------
+# 4.6  Inventory extraction never invokes the OpenAI mock
+# ---------------------------------------------------------------------------
+
+@pytest.mark.unit
+def test_inventory_extraction_never_calls_openai(
+    simple_workbook_path, openai_mock_that_fails, monkeypatch
+):
+    """4.6 Inventory extraction must not invoke the OpenAI provider."""
+    import tableau_migrate.inventory.extractor as extractor_module
+    monkeypatch.setattr(
+        extractor_module, "_llm_provider", openai_mock_that_fails, raising=False
+    )
+
+    from tableau_migrate.ingestion.loader import load_workbook
+    from tableau_migrate.inventory.extractor import extract_inventory
+
+    doc = load_workbook(simple_workbook_path)
+    inv = extract_inventory(doc)
+    assert inv is not None
+
+
+# ---------------------------------------------------------------------------
+# 4.7  Integration test: end-to-end ingestion + inventory via .twbx
+# ---------------------------------------------------------------------------
+
+@pytest.mark.integration
+def test_end_to_end_ingestion_and_inventory_from_twbx(simple_packaged_workbook_path):
+    """4.7 Integration: loading a .twbx and extracting inventory succeeds."""
+    from tableau_migrate.ingestion.loader import load_workbook
+    from tableau_migrate.inventory.extractor import extract_inventory
+
+    doc = load_workbook(simple_packaged_workbook_path)
+    inv = extract_inventory(doc)
+
+    assert inv is not None
+    assert len(inv.datasources) >= 1
