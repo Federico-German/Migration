@@ -1,0 +1,58 @@
+<?xml version='1.0' encoding='utf-8' ?>
+<workbook source-build='2023.1.0' source-platform='mac' version='21.2'>
+  <datasources>
+    <datasource caption='Orders DB' name='orders_db' inline='true'>
+      <connection class='snowflake' dbname='ANALYTICS' server='acme.snowflake'>
+        <relation name='ORDERS' table='[PUBLIC].[ORDERS]' type='table' />
+      </connection>
+      <column datatype='string' name='[Customer]' role='dimension' type='nominal' caption='Customer' />
+    </datasource>
+    <datasource caption='Orders No Schema' name='orders_no_schema' inline='true'>
+      <connection class='snowflake' dbname='ANALYTICS' server='acme.snowflake'>
+        <relation name='ORDERS' table='ORDERS' type='table' />
+      </connection>
+      <column datatype='string' name='[Customer]' role='dimension' type='nominal' caption='Customer' />
+    </datasource>
+    <datasource caption='CSV Source' name='csv_source' inline='true'>
+      <connection class='textscan' dbname='/data/orders.csv' />
+      <column datatype='string' name='[Customer]' role='dimension' type='nominal' caption='Customer' />
+    </datasource>
+    <datasource caption='Custom SQL DS' name='custom_sql_ds' inline='true'>
+      <connection class='snowflake' dbname='ANALYTICS' server='acme.snowflake'>
+        <relation type='text'>SELECT * FROM orders WHERE active = 1</relation>
+      </connection>
+      <column datatype='string' name='[Customer]' role='dimension' type='nominal' caption='Customer' />
+    </datasource>
+    <datasource caption='Multi Relation DS' name='multi_relation_ds' inline='true'>
+      <connection class='snowflake' dbname='ANALYTICS' server='acme.snowflake'>
+        <relation name='CUSTOMERS' table='[SALES].[CUSTOMERS]' type='table' />
+        <relation name='ORDERS' table='[SALES].[ORDERS]' type='table' />
+      </connection>
+      <column datatype='string' name='[Customer]' role='dimension' type='nominal' caption='Customer' />
+    </datasource>
+  </datasources>
+  <worksheets>
+    <worksheet name='Orders Sheet'>
+      <table>
+        <view>
+          <datasources>
+            <datasource caption='Orders DB' name='orders_db' />
+          </datasources>
+          <datasource-dependencies datasource='orders_db'>
+            <column datatype='string' name='[Customer]' role='dimension' type='nominal' />
+          </datasource-dependencies>
+        </view>
+        <style />
+      </table>
+    </worksheet>
+  </worksheets>
+  <dashboards>
+    <dashboard name='Orders Dashboard'>
+      <zones>
+        <zone type='layout-basic' w='1000' h='800'>
+          <zone type='worksheet' name='Orders Sheet' w='1000' h='800' />
+        </zone>
+      </zones>
+    </dashboard>
+  </dashboards>
+</workbook>

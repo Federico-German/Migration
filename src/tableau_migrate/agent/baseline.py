@@ -240,10 +240,18 @@ def build_deterministic_baseline(
     ds_name = ds.caption or ds.name
     view_name = normalize_identifier(ds_name)
 
+    if ds.db_schema and ds.table_name:
+        sql_table_name = f"{ds.db_schema}.{ds.table_name}"
+    elif ds.table_name:
+        sql_table_name = ds.table_name
+    else:
+        sql_table_name = view_name
+
     return {
         "views": [{
             "name": view_name,
             "source_datasource": ds.name,
+            "sql_table_name": sql_table_name,
             "fields": field_schemas,
         }],
         "relationships": [],

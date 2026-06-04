@@ -28,6 +28,8 @@ class NormalizedDatasource(BaseModel):
     connection_class: Optional[str] = None
     dbname: Optional[str] = None
     server: Optional[str] = None
+    db_schema: Optional[str] = None
+    table_name: Optional[str] = None
     fields: List[NormalizedField] = Field(default_factory=list)
 
     model_config = {"frozen": True}

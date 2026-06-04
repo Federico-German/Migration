@@ -63,10 +63,15 @@ def render_view(ds: NormalizedDatasource) -> ViewArtifact:
     lines: List[str] = []
     excluded: List[str] = []
 
-    table_name = ds.dbname or ds.name
+    if ds.db_schema and ds.table_name:
+        sql_table_name = f"{ds.db_schema}.{ds.table_name}"
+    elif ds.table_name:
+        sql_table_name = ds.table_name
+    else:
+        sql_table_name = ds.name
 
     lines.append(f"view: {ds.name} {{")
-    lines.append(f"  sql_table_name: {table_name} ;;")
+    lines.append(f"  sql_table_name: {sql_table_name} ;;")
     lines.append("")
 
     for field in ds.fields:

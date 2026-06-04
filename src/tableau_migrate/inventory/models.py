@@ -36,8 +36,11 @@ class DatasourceInventory(BaseModel):
     connection_class: Optional[str] = None
     dbname: Optional[str] = None
     server: Optional[str] = None
+    db_schema: Optional[str] = None
+    table_name: Optional[str] = None
     fields: List[FieldRef] = Field(default_factory=list)
-    calculated_fields: List[CalculatedFieldInventory] = Field(default_factory=list)
+    calculated_fields: List[CalculatedFieldInventory] = Field(
+        default_factory=list)
 
     model_config = {"frozen": True}
 

@@ -62,10 +62,15 @@ def _extract_datasources(
         connection_class = None
         dbname = None
         server = None
+        db_schema = None
+        table_name = None
         if conn_el is not None:
             connection_class = conn_el.get("class")
             dbname = conn_el.get("dbname")
             server = conn_el.get("server")
+            db_schema, table_name = _extract_relation_metadata(
+                conn_el, name, warnings
+            )
         else:
             warnings.append(
                 f"Data source {name!r} has no <connection> element."
@@ -105,6 +110,8 @@ def _extract_datasources(
                 connection_class=connection_class,
                 dbname=dbname,
                 server=server,
+                db_schema=db_schema,
+                table_name=table_name,
                 fields=fields,
                 calculated_fields=calculated_fields,
             )
@@ -191,6 +198,45 @@ def _extract_dashboards(
         )
 
     return result
+
+
+def _extract_relation_metadata(
+    conn_el: Element,
+    ds_name: str,
+    warnings: List[str],
+) -> tuple[str | None, str | None]:
+    """Extract schema and table_name from a <relation type='table'> element.
+
+    Returns:
+        (schema, table_name) — both None when no table relation is found.
+    """
+    relation_els = conn_el.findall("relation")
+    if not relation_els:
+        return None, None
+
+    text_relations = [
+        r for r in relation_els if r.get("type") == "text"
+    ]
+    table_relations = [
+        r for r in relation_els if r.get("type") == "table"
+    ]
+
+    if not table_relations:
+        if text_relations:
+            warnings.append(
+                f"Data source {ds_name!r} uses a custom SQL relation; "
+                "sql_table_name extraction skipped."
+            )
+        return None, None
+
+    rel_el = table_relations[0]
+    raw_table = rel_el.get("table") or ""
+    raw_table = raw_table.replace("[", "").replace("]", "")
+
+    if "." in raw_table:
+        parts = raw_table.split(".", 1)
+        return parts[0], parts[1]
+    return None, raw_table or None
 
 
 _FIELD_REF_RE = re.compile(r"\[([^\[\]]+)\]")

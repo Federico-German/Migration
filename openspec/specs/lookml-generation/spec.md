@@ -6,7 +6,7 @@ The system SHALL generate initial LookML files including a model file, one or mo
 
 #### Scenario: Data source produces a view file
 - **WHEN** a table-like data source is processed
-- **THEN** a LookML view file is generated under `output/lookml/views/` whose `sql_table_name` references the data source's table identifier
+- **THEN** a LookML view file is generated under `output/lookml/views/` whose `sql_table_name` references the data source's extracted schema and table name (e.g., `PUBLIC.ORDERS`), falling back to the datasource name only when no table metadata is available
 
 #### Scenario: Dimension field produces a LookML dimension
 - **WHEN** a field is classified `dimension`

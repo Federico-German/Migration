@@ -14,7 +14,7 @@ The system SHALL extract an inventory of Tableau workbook contents that includes
 
 #### Scenario: Data sources are listed
 - **WHEN** a workbook containing one or more data sources is processed
-- **THEN** every data source appears in the inventory with name, connection details (redaction not yet applied at this stage), and referenced tables
+- **THEN** every data source appears in the inventory with name, connection details (redaction not yet applied at this stage), referenced tables, and when available: `db_schema` and `table_name` extracted from `<relation type="table">` elements
 
 #### Scenario: Calculated field formulas and dependencies are extracted
 - **WHEN** the workbook contains calculated fields

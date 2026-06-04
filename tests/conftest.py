@@ -31,6 +31,11 @@ def workbook_with_unsupported_features_path() -> Path:
     return FIXTURES_DIR / "workbook_with_unsupported_features.twb"
 
 
+@pytest.fixture
+def workbook_with_relation_path() -> Path:
+    return FIXTURES_DIR / "workbook_with_relation.twb"
+
+
 class _FailOnCall:
     """Sentinel that raises if any attribute is accessed — used to catch LLM calls from deterministic stages."""
 
