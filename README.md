@@ -16,16 +16,17 @@ pip install -e ".[dev]"
 
 ## CLI Usage
 
-### analyze — ingestion and inventory only, no LookML generated
+### analyze — ingest and analyze phases only, no LookML generated
 
 ```bash
 tableau-migrate analyze <input.twb> --output <dir>
 ```
 
-Writes:
+Runs the LangGraph agent graph through the ingest and analyze phases, then writes:
 - `<dir>/inventory.json`
 - `<dir>/normalized_semantic_model.json`
 - `<dir>/semantic_graph.json`
+- `<dir>/reports/` (report stubs)
 
 ### migrate — full pipeline
 
@@ -39,8 +40,8 @@ tableau-migrate migrate <input.twb> --target lookml --mode auto --output <dir>
 tableau-migrate migrate <input.twb> --target lookml --mode assisted --output <dir>
 ```
 
-If paused (exit code 2), a decision request is written under `<dir>/workflow_state.json`.
-Re-run after providing a `DecisionResponse` to resume from the saved state.
+If paused (exit code 2), pending decision requests are written under `<dir>/decisions/pending/`.
+Resume by supplying responses and re-running; the LangGraph checkpoint restores execution state.
 
 Optional config file override:
 ```bash
