@@ -15,7 +15,7 @@ _SENSITIVE_KEYS = frozenset({
     "dbname", "secret",
 })
 
-_DEFAULT_MODEL = "gpt-4o-mini"
+_DEFAULT_MODEL = "gpt-4.1"
 
 
 class MissingAPIKeyError(ValueError):
