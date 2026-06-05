@@ -47,6 +47,14 @@ class FieldSchema(BaseModel):
     param_allowed_values: Optional[List[str]] = None
 
 
+class HierarchySchema(BaseModel):
+    """Schema for a drill-path hierarchy carried through the analyze→generate boundary."""
+
+    name: str
+    label: str
+    field_names: List[str] = Field(default_factory=list)
+
+
 class ViewSchema(BaseModel):
     """Schema for a single view (datasource) in the enriched semantic model."""
 
@@ -54,6 +62,7 @@ class ViewSchema(BaseModel):
     source_datasource: str
     sql_table_name: Optional[str] = None
     fields: List[FieldSchema]
+    hierarchies: List[HierarchySchema] = Field(default_factory=list)
 
 
 class RelationshipSchema(BaseModel):

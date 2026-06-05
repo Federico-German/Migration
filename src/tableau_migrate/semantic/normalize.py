@@ -10,6 +10,7 @@ from tableau_migrate.semantic.models import (
     NormalizedDashboard,
     NormalizedDatasource,
     NormalizedField,
+    NormalizedHierarchy,
     NormalizedWorkbook,
     NormalizedWorksheet,
 )
@@ -232,6 +233,34 @@ def _normalize_datasources(
                 )
             )
 
+        # Build set of known normalized field names for unknown-field detection
+        known_field_labels = {
+            _strip_brackets(f.name) for f in ds.fields
+        } | {
+            c.caption or _strip_brackets(c.name) for c in ds.calculated_fields
+        }
+
+        norm_hierarchies: List[NormalizedHierarchy] = []
+        for dp in ds.drill_paths:
+            hier_name = normalize_identifier(dp.name)
+            norm_field_names: List[str] = []
+            for raw_field in dp.fields:
+                stripped = _strip_brackets(raw_field)
+                norm_fn = normalize_identifier(stripped)
+                norm_field_names.append(norm_fn)
+                if stripped not in known_field_labels:
+                    warnings.append(
+                        f"Drill-path {dp.name!r} in datasource {ds.name!r} "
+                        f"references field {stripped!r} not found in datasource columns."
+                    )
+            norm_hierarchies.append(
+                NormalizedHierarchy(
+                    name=hier_name,
+                    label=dp.name,
+                    field_names=norm_field_names,
+                )
+            )
+
         result.append(
             NormalizedDatasource(
                 id=ds_id,
@@ -243,6 +272,7 @@ def _normalize_datasources(
                 db_schema=ds.db_schema,
                 table_name=ds.table_name,
                 fields=norm_fields,
+                hierarchies=norm_hierarchies,
             )
         )
 

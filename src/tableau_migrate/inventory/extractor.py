@@ -11,6 +11,7 @@ from tableau_migrate.inventory.models import (
     CalculatedFieldInventory,
     DashboardInventory,
     DatasourceInventory,
+    DrillPathInventory,
     FieldRef,
     ParameterInventory,
     WorkbookInventory,
@@ -81,6 +82,7 @@ def _extract_datasources(
         fields: List[FieldRef] = []
         calculated_fields: List[CalculatedFieldInventory] = []
         parameters: List[ParameterInventory] = []
+        drill_paths: List[DrillPathInventory] = []
 
         for col_el in ds_el.findall("column"):
             col_name = col_el.get("name") or ""
@@ -126,6 +128,14 @@ def _extract_datasources(
                     )
                 )
 
+        dp_container = ds_el.find("drill-paths")
+        if dp_container is not None:
+            for dp_el in dp_container.findall("drill-path"):
+                dp_name = dp_el.get("name") or ""
+                dp_fields = [f.text or "" for f in dp_el.findall("field")]
+                drill_paths.append(DrillPathInventory(
+                    name=dp_name, fields=dp_fields))
+
         result.append(
             DatasourceInventory(
                 name=name,
@@ -138,6 +148,7 @@ def _extract_datasources(
                 fields=fields,
                 calculated_fields=calculated_fields,
                 parameters=parameters,
+                drill_paths=drill_paths,
             )
         )
 

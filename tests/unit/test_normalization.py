@@ -148,6 +148,77 @@ def test_missing_optional_metadata_records_warning():
 # 5.7  Normalization does not invoke the OpenAI mock
 # ---------------------------------------------------------------------------
 
+# ---------------------------------------------------------------------------
+# BUG-010  hierarchy normalization (tasks 3.1–3.3)
+# ---------------------------------------------------------------------------
+
+@pytest.mark.unit
+def test_drill_paths_normalized_to_snake_case(workbook_with_drill_paths_path):
+    """3.1 BUG-010: drill-paths are normalized to snake_case NormalizedHierarchy objects."""
+    from tableau_migrate.ingestion.loader import load_workbook
+    from tableau_migrate.inventory.extractor import extract_inventory
+    from tableau_migrate.semantic.normalize import normalize_inventory
+
+    doc = load_workbook(workbook_with_drill_paths_path)
+    inv = extract_inventory(doc)
+    normalized = normalize_inventory(inv)
+
+    ds = next(d for d in normalized.datasources if "superstore" in d.name)
+    assert len(ds.hierarchies) == 2
+
+    location = next(h for h in ds.hierarchies if h.name == "location")
+    assert location.field_names == ["region", "state", "city"]
+
+    product = next(h for h in ds.hierarchies if h.name == "product")
+    assert product.field_names == ["category", "sub_category", "product_name"]
+
+
+@pytest.mark.unit
+def test_hierarchy_label_preserves_original_name(workbook_with_drill_paths_path):
+    """3.2 BUG-010: hierarchy.label preserves the original Tableau drill-path name."""
+    from tableau_migrate.ingestion.loader import load_workbook
+    from tableau_migrate.inventory.extractor import extract_inventory
+    from tableau_migrate.semantic.normalize import normalize_inventory
+
+    doc = load_workbook(workbook_with_drill_paths_path)
+    inv = extract_inventory(doc)
+    normalized = normalize_inventory(inv)
+
+    ds = next(d for d in normalized.datasources if "superstore" in d.name)
+    location = next(h for h in ds.hierarchies if h.name == "location")
+    assert location.label == "Location"
+
+
+@pytest.mark.unit
+def test_unknown_drill_path_field_emits_warning():
+    """3.3 BUG-010: a drill-path field not in datasource columns emits a warning."""
+    from tableau_migrate.tableau_parser.parser import parse_xml
+    from tableau_migrate.inventory.extractor import extract_inventory
+    from tableau_migrate.semantic.normalize import normalize_inventory
+
+    xml = b"""<?xml version='1.0' encoding='utf-8' ?>
+<workbook source-build='2023.1.0' version='21.2'>
+  <datasources>
+    <datasource name='ds' caption='DS'>
+      <connection class='textscan' dbname='/data/x.csv' />
+      <column datatype='string' name='[Region]' role='dimension' />
+      <drill-paths>
+        <drill-path name='Location'>
+          <field>[Region]</field>
+          <field>[Ghost Field]</field>
+        </drill-path>
+      </drill-paths>
+    </datasource>
+  </datasources>
+</workbook>"""
+    doc = parse_xml(xml, source_path="test.twb")
+    inv = extract_inventory(doc)
+    normalized = normalize_inventory(inv)
+
+    assert any(
+        "Ghost Field" in w or "ghost_field" in w for w in normalized.warnings)
+
+
 @pytest.mark.unit
 def test_normalization_never_calls_openai(
     simple_workbook_path, openai_mock_that_fails, monkeypatch

@@ -228,6 +228,157 @@ def test_lookml_generation_is_deterministic(simple_workbook_path):
 # 10.9  LookML generation never invokes the OpenAI mock
 # ---------------------------------------------------------------------------
 
+# ---------------------------------------------------------------------------
+# BUG-010  set: blocks and drill_fields (tasks 4.1–5.3)
+# ---------------------------------------------------------------------------
+
+def _make_ds_with_hierarchies():
+    from tableau_migrate.semantic.models import (
+        NormalizedField,
+        NormalizedDatasource,
+        NormalizedHierarchy,
+    )
+    fields = [
+        NormalizedField(
+            id="field_region", name="region", label="Region",
+            datatype="string", role="dimension",
+        ),
+        NormalizedField(
+            id="field_state", name="state", label="State",
+            datatype="string", role="dimension",
+        ),
+        NormalizedField(
+            id="field_city", name="city", label="City",
+            datatype="string", role="dimension",
+        ),
+        NormalizedField(
+            id="field_category", name="category", label="Category",
+            datatype="string", role="dimension",
+        ),
+        NormalizedField(
+            id="field_sub_category", name="sub_category", label="Sub-Category",
+            datatype="string", role="dimension",
+        ),
+        NormalizedField(
+            id="field_product_name", name="product_name", label="Product Name",
+            datatype="string", role="dimension",
+        ),
+        NormalizedField(
+            id="field_sales", name="sales", label="Sales",
+            datatype="real", role="measure",
+        ),
+        NormalizedField(
+            id="field_profit", name="profit", label="Profit",
+            datatype="real", role="measure",
+        ),
+    ]
+    hierarchies = [
+        NormalizedHierarchy(
+            name="location", label="Location",
+            field_names=["region", "state", "city"],
+        ),
+        NormalizedHierarchy(
+            name="product", label="Product",
+            field_names=["category", "sub_category", "product_name"],
+        ),
+    ]
+    return NormalizedDatasource(
+        id="datasource_superstore",
+        name="superstore",
+        label="Sample Superstore",
+        table_name="superstore",
+        fields=fields,
+        hierarchies=hierarchies,
+    )
+
+
+@pytest.mark.unit
+def test_render_view_emits_set_blocks():
+    """4.1 BUG-010: render_view emits set: blocks for each hierarchy."""
+    from tableau_migrate.lookml.renderer import render_view
+
+    ds = _make_ds_with_hierarchies()
+    artifact = render_view(ds)
+
+    assert "set: location_drill {" in artifact.content
+    assert "set: product_drill {" in artifact.content
+    assert "fields: [region, state, city]" in artifact.content
+    assert "fields: [category, sub_category, product_name]" in artifact.content
+
+
+@pytest.mark.unit
+def test_render_view_no_set_blocks_when_no_hierarchies(simple_workbook_path):
+    """4.2 BUG-010: render_view emits no set: blocks when datasource has no hierarchies."""
+    from tableau_migrate.lookml.renderer import render_view
+
+    normalized = _make_simple_normalized(simple_workbook_path)
+    ds = normalized.datasources[0]
+    artifact = render_view(ds)
+
+    assert "set:" not in artifact.content
+
+
+@pytest.mark.unit
+def test_set_blocks_positioned_before_fields():
+    """4.3 BUG-010: set: blocks appear before dimension:/measure: definitions."""
+    from tableau_migrate.lookml.renderer import render_view
+
+    ds = _make_ds_with_hierarchies()
+    artifact = render_view(ds)
+
+    set_pos = artifact.content.index("set: location_drill {")
+    first_field_pos = min(
+        artifact.content.index("dimension:"),
+        artifact.content.index("measure:"),
+    )
+    assert set_pos < first_field_pos
+
+
+@pytest.mark.unit
+def test_measures_get_drill_fields_when_hierarchies_present():
+    """5.1 BUG-010: measure blocks include drill_fields referencing all hierarchy sets."""
+    from tableau_migrate.lookml.renderer import render_view
+
+    ds = _make_ds_with_hierarchies()
+    artifact = render_view(ds)
+
+    assert "drill_fields: [location_drill*, product_drill*]" in artifact.content
+
+
+@pytest.mark.unit
+def test_no_drill_fields_when_no_hierarchies(simple_workbook_path):
+    """5.2 BUG-010: no drill_fields line when datasource has no hierarchies."""
+    from tableau_migrate.lookml.renderer import render_view
+
+    normalized = _make_simple_normalized(simple_workbook_path)
+    ds = normalized.datasources[0]
+    artifact = render_view(ds)
+
+    assert "drill_fields" not in artifact.content
+
+
+@pytest.mark.unit
+def test_dimensions_do_not_get_drill_fields():
+    """5.3 BUG-010: dimension blocks do not include drill_fields."""
+    from tableau_migrate.lookml.renderer import render_view
+
+    ds = _make_ds_with_hierarchies()
+    artifact = render_view(ds)
+
+    lines = artifact.content.splitlines()
+    in_dimension = False
+    for line in lines:
+        stripped = line.strip()
+        if stripped.startswith("dimension:") or stripped.startswith("dimension_group:"):
+            in_dimension = True
+        elif stripped.startswith("measure:") or stripped.startswith("set:") or stripped == "}":
+            in_dimension = False
+        if in_dimension and "drill_fields" in stripped:
+            raise AssertionError(
+                f"Found drill_fields inside a dimension block: {line!r}"
+            )
+
+
 @pytest.mark.unit
 def test_lookml_generation_never_calls_openai(
     simple_workbook_path, openai_mock_that_fails, monkeypatch

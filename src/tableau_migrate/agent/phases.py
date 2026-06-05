@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import json
 import logging
+import re
 import time
 from typing import Any
 
@@ -24,6 +25,7 @@ from tableau_migrate.agent.schemas import EnrichedSemanticModel
 from tableau_migrate.agent.tools import (
     read_twb_file,
     validate_lookml_syntax,
+    write_lookml_file,
 )
 from tableau_migrate.inventory.models import WorkbookInventory
 from tableau_migrate.semantic.graph import build_graph as build_semantic_graph
@@ -31,6 +33,92 @@ from tableau_migrate.semantic.models import NormalizedWorkbook
 from tableau_migrate.semantic.normalize import normalize_inventory
 
 logger = logging.getLogger(__name__)
+
+
+def _inject_hierarchy_lookml(content: str, hierarchies: list[dict]) -> str:
+    """Deterministically inject set: blocks and drill_fields into LLM-generated LookML.
+
+    Injects set: blocks after the first opening brace / sql_table_name line,
+    and appends drill_fields to each measure block that does not already have one.
+    Is a no-op when hierarchies is empty or content is empty.
+
+    Args:
+        content: LookML view content string written by the LLM.
+        hierarchies: List of dicts with keys ``name``, ``label``, ``field_names``.
+
+    Returns:
+        Updated LookML string.
+    """
+    if not hierarchies or not content:
+        return content
+
+    # --- Build set: blocks ---
+    set_lines: list[str] = []
+    for h in hierarchies:
+        fields_csv = ", ".join(h.get("field_names", []))
+        set_lines.append(f"  set: {h['name']}_drill {{")
+        set_lines.append(f"    fields: [{fields_csv}]")
+        set_lines.append("  }")
+        set_lines.append("")
+    set_block = "\n".join(set_lines)
+
+    # Inject after sql_table_name ;; line (or after first { if none)
+    if ";;" in content:
+        inject_re = re.compile(r"(\s*sql_table_name:[^\n]+;;[^\n]*)")
+        match = inject_re.search(content)
+        if match:
+            insert_pos = match.end()
+            content = content[:insert_pos] + "\n\n" + \
+                set_block + content[insert_pos:]
+        else:
+            # Fallback: after first {
+            brace_pos = content.index("{")
+            insert_pos = content.index("\n", brace_pos) + 1
+            content = content[:insert_pos] + "\n" + \
+                set_block + content[insert_pos:]
+    else:
+        brace_pos = content.index("{")
+        insert_pos = content.index("\n", brace_pos) + 1
+        content = content[:insert_pos] + "\n" + \
+            set_block + content[insert_pos:]
+
+    # --- Inject drill_fields into measure blocks ---
+    drill_refs = ", ".join(f"{h['name']}_drill*" for h in hierarchies)
+    drill_line = f"    drill_fields: [{drill_refs}]"
+
+    # Use a brace-depth scanner to find measure block boundaries so that
+    # ${TABLE} references (which contain '}') are not mistaken for block ends.
+    header_re = re.compile(r"^  measure:\s*\S+\s*\{", re.MULTILINE)
+    result_parts: list[str] = []
+    pos = 0
+    for m in header_re.finditer(content):
+        result_parts.append(content[pos:m.start()])
+        # Scan forward to find the matching closing brace
+        depth = 0
+        i = m.start()
+        block_start = m.start()
+        while i < len(content):
+            if content[i] == "{":
+                depth += 1
+            elif content[i] == "}":
+                depth -= 1
+                if depth == 0:
+                    block = content[block_start:i + 1]
+                    if "drill_fields:" not in block:
+                        block = block[:-1] + drill_line + "\n  }"
+                    result_parts.append(block)
+                    pos = i + 1
+                    break
+            i += 1
+        else:
+            # No matching closing brace found — leave as-is
+            result_parts.append(content[block_start:])
+            pos = len(content)
+
+    result_parts.append(content[pos:])
+    content = "".join(result_parts)
+
+    return content
 
 
 def render_model_content(
@@ -416,6 +504,15 @@ def run_generate_phase(state: dict[str, Any]) -> dict[str, Any]:
             phase="generate",
             context=view_name,
         )
+
+        # Deterministically inject set: blocks and drill_fields for hierarchies
+        hierarchies = view.get("hierarchies", [])
+        if hierarchies and output_path in artifacts:
+            patched = _inject_hierarchy_lookml(
+                artifacts[output_path], hierarchies)
+            if patched != artifacts[output_path]:
+                artifacts[output_path] = patched
+                write_lookml_file(output_path, patched)
 
         record = create_reasoning_record(
             phase="generate",

@@ -488,6 +488,83 @@ class TestBaselineAcceptsNormalizedDatasource:
         assert f["sql"] is not None
 
 
+# ---------------------------------------------------------------------------
+# BUG-010  hierarchy passthrough in build_deterministic_baseline
+# ---------------------------------------------------------------------------
+
+class TestBaselineHierarchyPassthrough:
+    """BUG-010: hierarchies from NormalizedDatasource are included in baseline output."""
+
+    def _make_ds_with_hierarchies(self):
+        from tableau_migrate.semantic.models import (
+            NormalizedDatasource,
+            NormalizedField,
+            NormalizedHierarchy,
+        )
+        fields = [
+            NormalizedField(id="f1", name="region", label="Region",
+                            datatype="string", role="dimension"),
+            NormalizedField(id="f2", name="state", label="State",
+                            datatype="string", role="dimension"),
+            NormalizedField(id="f3", name="sales", label="Sales",
+                            datatype="real", role="measure"),
+        ]
+        hierarchies = [
+            NormalizedHierarchy(name="location", label="Location", field_names=[
+                                "region", "state"]),
+        ]
+        return NormalizedDatasource(
+            id="ds_test", name="test_ds", label="Test DS",
+            table_name="test_ds", fields=fields, hierarchies=hierarchies,
+        )
+
+    def test_baseline_includes_hierarchies_key(self):
+        from tableau_migrate.agent.baseline import build_deterministic_baseline
+
+        ds = self._make_ds_with_hierarchies()
+        result = build_deterministic_baseline(ds)
+
+        assert "hierarchies" in result["views"][0]
+
+    def test_baseline_hierarchies_has_correct_content(self):
+        from tableau_migrate.agent.baseline import build_deterministic_baseline
+
+        ds = self._make_ds_with_hierarchies()
+        result = build_deterministic_baseline(ds)
+
+        hierarchies = result["views"][0]["hierarchies"]
+        assert len(hierarchies) == 1
+        assert hierarchies[0]["name"] == "location"
+        assert hierarchies[0]["label"] == "Location"
+        assert hierarchies[0]["field_names"] == ["region", "state"]
+
+    def test_baseline_with_no_hierarchies_has_empty_list(self):
+        from tableau_migrate.agent.baseline import build_deterministic_baseline
+        from tableau_migrate.semantic.models import NormalizedDatasource, NormalizedField
+
+        ds = NormalizedDatasource(
+            id="ds_plain", name="plain", label="Plain",
+            table_name="plain",
+            fields=[NormalizedField(
+                id="f1", name="sales", label="Sales", datatype="real", role="measure")],
+        )
+        result = build_deterministic_baseline(ds)
+
+        assert result["views"][0].get("hierarchies", []) == []
+
+    def test_view_schema_accepts_hierarchies(self):
+        from tableau_migrate.agent.schemas import EnrichedSemanticModel
+        from tableau_migrate.agent.baseline import build_deterministic_baseline
+
+        ds = self._make_ds_with_hierarchies()
+        result = build_deterministic_baseline(ds)
+
+        model = EnrichedSemanticModel(**result)
+        assert len(model.views) == 1
+        assert len(model.views[0].hierarchies) == 1
+        assert model.views[0].hierarchies[0].name == "location"
+
+
 class TestBaselineNoLlmCalls:
     """Task 1.5: zero LLM calls assertion."""
 

@@ -67,6 +67,77 @@ def _make_state(**overrides):
     return base
 
 
+# ---------------------------------------------------------------------------
+# BUG-010  hierarchy injection in generate phase
+# ---------------------------------------------------------------------------
+
+class TestHierarchyInjection:
+    """BUG-010: _inject_hierarchy_lookml injects set: blocks and drill_fields."""
+
+    def _call_inject(self, content: str, hierarchies: list) -> str:
+        from tableau_migrate.agent.phases import _inject_hierarchy_lookml
+        return _inject_hierarchy_lookml(content, hierarchies)
+
+    def test_set_blocks_injected_into_view(self):
+        content = "view: orders {\n  sql_table_name: orders ;;\n\n  dimension: id {\n    type: string\n  }\n}"
+        hierarchies = [{"name": "location", "label": "Location",
+                        "field_names": ["region", "state"]}]
+        result = self._call_inject(content, hierarchies)
+        assert "set: location_drill {" in result
+        assert "fields: [region, state]" in result
+
+    def test_drill_fields_injected_into_measures(self):
+        content = (
+            "view: orders {\n"
+            "  measure: sales {\n"
+            "    type: sum\n"
+            "    sql: ${TABLE}.sales ;;\n"
+            "  }\n"
+            "}"
+        )
+        hierarchies = [{"name": "location",
+                        "label": "Location", "field_names": ["region"]}]
+        result = self._call_inject(content, hierarchies)
+        assert "drill_fields: [location_drill*]" in result
+
+    def test_drill_fields_does_not_corrupt_sql_table_reference(self):
+        content = (
+            "view: orders {\n"
+            "  measure: sales {\n"
+            "    type: sum\n"
+            "    sql: ${TABLE}.sales ;;\n"
+            "  }\n"
+            "}"
+        )
+        hierarchies = [{"name": "location",
+                        "label": "Location", "field_names": ["region"]}]
+        result = self._call_inject(content, hierarchies)
+        assert "${TABLE}.sales ;;" in result
+        assert "drill_fields:" in result
+        sql_pos = result.index("${TABLE}.sales ;;")
+        drill_pos = result.index("drill_fields:")
+        assert drill_pos > sql_pos, "drill_fields must come after sql line"
+
+    def test_no_injection_when_no_hierarchies(self):
+        content = "view: orders {\n  measure: sales {\n    type: sum\n  }\n}"
+        result = self._call_inject(content, [])
+        assert result == content
+
+    def test_existing_drill_fields_not_duplicated(self):
+        content = (
+            "view: orders {\n"
+            "  measure: sales {\n"
+            "    type: sum\n"
+            "    drill_fields: [location_drill*]\n"
+            "  }\n"
+            "}"
+        )
+        hierarchies = [{"name": "location",
+                        "label": "Location", "field_names": ["region"]}]
+        result = self._call_inject(content, hierarchies)
+        assert result.count("drill_fields:") == 1
+
+
 class TestGeneratePhaseOutput:
     """Generate phase produces generated_artifacts."""
 

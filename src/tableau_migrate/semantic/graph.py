@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import builtins
+import hashlib
 import json
 import logging
 from typing import List
@@ -130,6 +131,37 @@ def build_graph(normalized: NormalizedWorkbook) -> SemanticGraph:
             # Index by label (original bracket-stripped name) for edge resolution
             field_id_by_raw[(ds.id, field.label)] = field.id
             field_id_by_raw[(ds.id, f"[{field.label}]")] = field.id
+
+    # Hierarchy nodes and hierarchy_contains_field edges
+    for ds in normalized.datasources:
+        # Build a name→field_id lookup for this datasource
+        field_id_by_norm_name: dict[str, str] = {
+            field.name: field.id for field in ds.fields
+        }
+        for hier in ds.hierarchies:
+            hier_raw = f"{ds.id}:{hier.name}"
+            hier_id = "hierarchy_" + hashlib.sha256(
+                hier_raw.encode()
+            ).hexdigest()[:16]
+            graph.add_node(SemanticNode(
+                id=hier_id,
+                type="hierarchy",
+                name=hier.name,
+                label=hier.label,
+            ))
+            graph.add_edge(SemanticEdge(
+                source=ds.id,
+                target=hier_id,
+                type="datasource_contains_hierarchy",
+            ))
+            for fn in hier.field_names:
+                field_id = field_id_by_norm_name.get(fn)
+                if field_id:
+                    graph.add_edge(SemanticEdge(
+                        source=hier_id,
+                        target=field_id,
+                        type="hierarchy_contains_field",
+                    ))
 
     # Build global field lookup for cross-datasource parameter resolution
     # Key: label or bracket-label -> field_id (global, all datasources)

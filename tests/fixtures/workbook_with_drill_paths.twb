@@ -1,0 +1,37 @@
+<?xml version='1.0' encoding='utf-8' ?>
+<workbook source-build='2023.1.0' version='21.2'>
+  <datasources>
+    <datasource name='superstore' caption='Sample Superstore'>
+      <connection class='textscan' dbname='/data/superstore.csv' />
+      <column datatype='string' name='[Region]' role='dimension' />
+      <column datatype='string' name='[State]' role='dimension' />
+      <column datatype='string' name='[City]' role='dimension' />
+      <column datatype='string' name='[Category]' role='dimension' />
+      <column datatype='string' name='[Sub-Category]' role='dimension' />
+      <column datatype='string' name='[Product Name]' role='dimension' />
+      <column datatype='real' name='[Sales]' role='measure' />
+      <drill-paths>
+        <drill-path name='Location'>
+          <field>[Region]</field>
+          <field>[State]</field>
+          <field>[City]</field>
+        </drill-path>
+        <drill-path name='Product'>
+          <field>[Category]</field>
+          <field>[Sub-Category]</field>
+          <field>[Product Name]</field>
+        </drill-path>
+      </drill-paths>
+    </datasource>
+  </datasources>
+  <worksheets>
+    <worksheet name='Sales Overview' />
+  </worksheets>
+  <dashboards>
+    <dashboard name='Main Dashboard'>
+      <zones>
+        <zone name='Sales Overview' />
+      </zones>
+    </dashboard>
+  </dashboards>
+</workbook>

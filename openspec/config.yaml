@@ -1,20 +1,38 @@
 schema: spec-driven
 
-# Project context (optional)
-# This is shown to AI when creating artifacts.
-# Add your tech stack, conventions, style guides, domain knowledge, etc.
-# Example:
-#   context: |
-#     Tech stack: TypeScript, React, Node.js
-#     We use conventional commits
-#     Domain: e-commerce platform
+context: |
+  Project: tableau-migrate — a POC tool for migrating Tableau workbooks (.twb/.twbx) to LookML.
+  Language: Python 3.12
+  Stack: LangGraph (StateGraph with 4 phase nodes: ingest → analyze → generate → validate),
+         langchain-openai, langchain-mcp-adapters, Pydantic v2, NetworkX, Typer CLI, PyYAML
+  Layout: src/tableau_migrate/ (agent, calculations, classification, decisions, ingestion,
+          inventory, knowledge, llm, lookml, reporting, semantic, tableau_parser, validation)
+  Tests: tests/unit/ and tests/integration/ using pytest with markers (unit, integration, llm)
+  Methodology: strict TDD (Red → Green → Refactor). Tests are written before implementation.
+  Key patterns:
+    - LLM drives naming, classification, relationship inference, LookML generation
+    - Deterministic: XML parsing, file I/O, validation checks
+    - Dependency injection via state["config"]["llm"] for testability
+    - Closure-based tool scoping (no globals)
+    - Human-in-the-loop via LangGraph interrupt_before (assisted mode)
+    - Reasoning records with confidence scores, alternatives considered
+  Domain: Tableau BI semantic layer (datasources, fields, calculations, parameters)
+          mapped to Looker/LookML constructs (views, dimensions, measures, explores)
 
-# Per-artifact rules (optional)
-# Add custom rules for specific artifacts.
-# Example:
-#   rules:
-#     proposal:
-#       - Keep proposals under 500 words
-#       - Always include a "Non-goals" section
-#     tasks:
-#       - Break tasks into chunks of max 2 hours
+rules:
+  proposal:
+    - Keep proposals concise — focus on what and why, not implementation details
+    - Always include a Non-goals section
+    - Reference existing specs by name when the change touches them
+  design:
+    - Show how the change fits the existing LangGraph phase architecture
+    - Prefer extending existing patterns (closures, Pydantic schemas, state dict) over new ones
+    - Include an ASCII diagram when the data flow is non-trivial
+  specs:
+    - Write requirements as GIVEN/WHEN/THEN scenarios
+    - Each scenario must be testable in isolation without LLM calls (mock or inject)
+    - Mark any requirement that needs the real OpenAI API with an "llm" tag
+  tasks:
+    - Each task must be completable in a single focused session
+    - Sequence tests before implementation (Red → Green → Refactor)
+    - Include the target file path when the task modifies a specific module

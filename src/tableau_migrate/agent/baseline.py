@@ -313,12 +313,22 @@ def build_deterministic_baseline(
     else:
         sql_table_name = view_name
 
+    hierarchy_schemas = [
+        {
+            "name": h.name,
+            "label": h.label,
+            "field_names": list(h.field_names),
+        }
+        for h in ds.hierarchies
+    ]
+
     return {
         "views": [{
             "name": view_name,
             "source_datasource": ds.label or ds.name,
             "sql_table_name": sql_table_name,
             "fields": field_schemas,
+            "hierarchies": hierarchy_schemas,
         }],
         "relationships": [],
         "warnings": [],

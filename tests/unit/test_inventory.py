@@ -376,3 +376,60 @@ def test_order_value_tier_referenced_fields_deduplicated():
     formula = "IF [Sales] >= 1000 THEN 'High' ELSEIF [Sales] >= 300 THEN 'Medium' ELSE 'Low' END"
     result = _extract_field_references(formula)
     assert result == ["[Sales]"]
+
+
+# ---------------------------------------------------------------------------
+# BUG-010  drill-path extraction (tasks 2.1–2.3)
+# ---------------------------------------------------------------------------
+
+@pytest.mark.unit
+def test_drill_paths_extracted_from_datasource(workbook_with_drill_paths_path):
+    """2.1 BUG-010: drill-paths are extracted from datasource into DrillPathInventory."""
+    from tableau_migrate.ingestion.loader import load_workbook
+    from tableau_migrate.inventory.extractor import extract_inventory
+
+    doc = load_workbook(workbook_with_drill_paths_path)
+    inv = extract_inventory(doc)
+
+    ds = next(d for d in inv.datasources if d.name == "superstore")
+    assert len(ds.drill_paths) == 2
+
+    names = [dp.name for dp in ds.drill_paths]
+    assert "Location" in names
+    assert "Product" in names
+
+    location = next(dp for dp in ds.drill_paths if dp.name == "Location")
+    assert location.fields == ["[Region]", "[State]", "[City]"]
+
+    product = next(dp for dp in ds.drill_paths if dp.name == "Product")
+    assert product.fields == ["[Category]", "[Sub-Category]", "[Product Name]"]
+
+
+@pytest.mark.unit
+def test_drill_path_fields_preserve_order(workbook_with_drill_paths_path):
+    """2.2 BUG-010: field order within each drill-path matches the XML order."""
+    from tableau_migrate.ingestion.loader import load_workbook
+    from tableau_migrate.inventory.extractor import extract_inventory
+
+    doc = load_workbook(workbook_with_drill_paths_path)
+    inv = extract_inventory(doc)
+
+    ds = next(d for d in inv.datasources if d.name == "superstore")
+    location = next(dp for dp in ds.drill_paths if dp.name == "Location")
+
+    assert location.fields[0] == "[Region]"
+    assert location.fields[1] == "[State]"
+    assert location.fields[2] == "[City]"
+
+
+@pytest.mark.unit
+def test_datasource_without_drill_paths_has_empty_list(simple_workbook_path):
+    """2.3 BUG-010: datasource with no <drill-paths> element yields drill_paths == []."""
+    from tableau_migrate.ingestion.loader import load_workbook
+    from tableau_migrate.inventory.extractor import extract_inventory
+
+    doc = load_workbook(simple_workbook_path)
+    inv = extract_inventory(doc)
+
+    ds = next(d for d in inv.datasources if d.name == "superstore")
+    assert ds.drill_paths == []

@@ -26,6 +26,16 @@ class NormalizedField(BaseModel):
     model_config = {"frozen": True}
 
 
+class NormalizedHierarchy(BaseModel):
+    """A normalized drill-path hierarchy from a Tableau datasource."""
+
+    name: str
+    label: str
+    field_names: List[str] = Field(default_factory=list)
+
+    model_config = {"frozen": True}
+
+
 class NormalizedDatasource(BaseModel):
     """A normalized data source."""
 
@@ -38,6 +48,7 @@ class NormalizedDatasource(BaseModel):
     db_schema: Optional[str] = None
     table_name: Optional[str] = None
     fields: List[NormalizedField] = Field(default_factory=list)
+    hierarchies: List[NormalizedHierarchy] = Field(default_factory=list)
 
     model_config = {"frozen": True}
 

@@ -6,7 +6,7 @@ from typing import List
 
 from pydantic import BaseModel
 
-from tableau_migrate.semantic.models import NormalizedDatasource, NormalizedField
+from tableau_migrate.semantic.models import NormalizedDatasource, NormalizedField, NormalizedHierarchy
 from tableau_migrate.calculations.translator import translate_formula
 from tableau_migrate.lookml.agg_utils import _has_aggregate_function
 from tableau_migrate.agent.baseline import _infer_measure_type
@@ -49,7 +49,7 @@ class ViewArtifact(BaseModel):
     content: str
     excluded_fields: List[str] = []
 
-    model_config = {"frozen": True}
+    model_config = {"frozen": True, "extra": "ignore"}
 
 
 def render_view(ds: NormalizedDatasource) -> ViewArtifact:
@@ -78,16 +78,24 @@ def render_view(ds: NormalizedDatasource) -> ViewArtifact:
         lines.append(f"  sql_table_name: {sql_table_name} ;;")
     lines.append("")
 
+    # Hierarchy set: blocks before fields
+    for hier in ds.hierarchies:
+        lines.extend(_render_set_block(hier))
+        lines.append("")
+
     # Parameters first, then regular fields
     for field in ds.fields:
         if field.is_parameter:
             lines.extend(_render_parameter(field))
             lines.append("")
 
+    drill_fields_line = _make_drill_fields_line(ds.hierarchies)
+
     for field in ds.fields:
         if field.is_parameter:
             continue
-        rendered, excl = _render_field(field)
+        rendered, excl = _render_field(
+            field, drill_fields_line=drill_fields_line)
         if excl:
             excluded.append(field.name)
         else:
@@ -148,7 +156,25 @@ def _is_unsupported(field: NormalizedField) -> bool:
     return False
 
 
-def _render_field(field: NormalizedField) -> tuple[List[str], bool]:
+def _make_drill_fields_line(hierarchies: List[NormalizedHierarchy]) -> str:
+    """Build the drill_fields line value for measure blocks."""
+    if not hierarchies:
+        return ""
+    refs = ", ".join(f"{h.name}_drill*" for h in hierarchies)
+    return f"drill_fields: [{refs}]"
+
+
+def _render_set_block(hier: NormalizedHierarchy) -> List[str]:
+    """Render a LookML set: block for a hierarchy."""
+    fields_csv = ", ".join(hier.field_names)
+    return [
+        f"  set: {hier.name}_drill {{",
+        f"    fields: [{fields_csv}]",
+        "  }",
+    ]
+
+
+def _render_field(field: NormalizedField, drill_fields_line: str = "") -> tuple[List[str], bool]:
     """Render a single field as LookML lines.
 
     Returns:
@@ -163,7 +189,7 @@ def _render_field(field: NormalizedField) -> tuple[List[str], bool]:
 
     # --- Calculated fields with a formula (supported) ---
     if field.formula is not None:
-        return _render_calculated_field(field)
+        return _render_calculated_field(field, drill_fields_line=drill_fields_line)
 
     # --- Date / datetime → dimension_group ---
     if datatype in ("date", "datetime"):
@@ -181,8 +207,10 @@ def _render_field(field: NormalizedField) -> tuple[List[str], bool]:
             f"    label: \"{field.label}\"",
             f"    type: {lkml_type}",
             f"    sql: ${{TABLE}}.{field.name} ;;",
-            "  }",
         ]
+        if drill_fields_line:
+            lines.append(f"    {drill_fields_line}")
+        lines.append("  }")
         return lines, False
 
     # --- Dimensions (default) ---
@@ -210,6 +238,7 @@ def _render_date_dimension_group(field: NormalizedField) -> List[str]:
 
 def _render_calculated_field(
     field: NormalizedField,
+    drill_fields_line: str = "",
 ) -> tuple[List[str], bool]:
     """Render a supported calculated field."""
     result = translate_formula(field.formula or "")
@@ -228,8 +257,10 @@ def _render_calculated_field(
             f"    label: \"{field.label}\"",
             "    type: number",
             f"    sql: {sql} ;;",
-            "  }",
         ]
+        if drill_fields_line:
+            lines.append(f"    {drill_fields_line}")
+        lines.append("  }")
     else:
         lines = [
             f"  dimension: {field.name} {{",

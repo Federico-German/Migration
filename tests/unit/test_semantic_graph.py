@@ -15,6 +15,17 @@ def _make_normalized(simple_workbook_path):
     return normalize_inventory(inv)
 
 
+def _make_normalized_with_drill_paths(workbook_with_drill_paths_path):
+    """Helper: full pipeline from drill-paths fixture to NormalizedWorkbook."""
+    from tableau_migrate.ingestion.loader import load_workbook
+    from tableau_migrate.inventory.extractor import extract_inventory
+    from tableau_migrate.semantic.normalize import normalize_inventory
+
+    doc = load_workbook(workbook_with_drill_paths_path)
+    inv = extract_inventory(doc)
+    return normalize_inventory(inv)
+
+
 # ---------------------------------------------------------------------------
 # 6.1  All required node types exist for a normalized workbook
 # ---------------------------------------------------------------------------
@@ -141,6 +152,75 @@ def test_graph_json_is_deterministic(simple_workbook_path):
 # ---------------------------------------------------------------------------
 # 6.7  Semantic-graph build does not invoke the OpenAI mock
 # ---------------------------------------------------------------------------
+
+# ---------------------------------------------------------------------------
+# BUG-010  hierarchy nodes and edges in the semantic graph
+# ---------------------------------------------------------------------------
+
+@pytest.mark.unit
+def test_graph_contains_hierarchy_nodes(workbook_with_drill_paths_path):
+    """BUG-010: build_graph adds a 'hierarchy' node for each NormalizedHierarchy."""
+    from tableau_migrate.semantic.graph import build_graph
+
+    normalized = _make_normalized_with_drill_paths(
+        workbook_with_drill_paths_path)
+    graph = build_graph(normalized)
+
+    hierarchy_nodes = [n for n in graph.nodes if n.type == "hierarchy"]
+    names = {n.name for n in hierarchy_nodes}
+    assert "location" in names
+    assert "product" in names
+
+
+@pytest.mark.unit
+def test_graph_hierarchy_nodes_have_correct_labels(workbook_with_drill_paths_path):
+    """BUG-010: hierarchy nodes carry the original Tableau label, not the snake_case name."""
+    from tableau_migrate.semantic.graph import build_graph
+
+    normalized = _make_normalized_with_drill_paths(
+        workbook_with_drill_paths_path)
+    graph = build_graph(normalized)
+
+    location_node = next(n for n in graph.nodes if n.type ==
+                         "hierarchy" and n.name == "location")
+    assert location_node.label == "Location"
+
+
+@pytest.mark.unit
+def test_graph_has_hierarchy_contains_field_edges(workbook_with_drill_paths_path):
+    """BUG-010: hierarchy_contains_field edges link hierarchy nodes to their field nodes."""
+    from tableau_migrate.semantic.graph import build_graph
+
+    normalized = _make_normalized_with_drill_paths(
+        workbook_with_drill_paths_path)
+    graph = build_graph(normalized)
+
+    edge_types = {e.type for e in graph.edges}
+    assert "hierarchy_contains_field" in edge_types
+
+    hier_nodes = {n.id for n in graph.nodes if n.type ==
+                  "hierarchy" and n.name == "location"}
+    assert hier_nodes, "No 'location' hierarchy node found"
+
+    location_id = next(iter(hier_nodes))
+    location_edges = [e for e in graph.edges if e.source == location_id]
+    assert len(location_edges) == 3  # region, state, city
+
+
+@pytest.mark.unit
+def test_graph_no_hierarchy_nodes_when_no_drill_paths(simple_workbook_path):
+    """BUG-010: workbook with no drill-paths produces no hierarchy nodes or edges."""
+    from tableau_migrate.semantic.graph import build_graph
+
+    normalized = _make_normalized(simple_workbook_path)
+    graph = build_graph(normalized)
+
+    hierarchy_nodes = [n for n in graph.nodes if n.type == "hierarchy"]
+    assert hierarchy_nodes == []
+    hierarchy_edges = [e for e in graph.edges if e.type ==
+                       "hierarchy_contains_field"]
+    assert hierarchy_edges == []
+
 
 @pytest.mark.unit
 def test_graph_build_never_calls_openai(

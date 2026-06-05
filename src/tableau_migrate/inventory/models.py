@@ -31,6 +31,15 @@ class ParameterInventory(BaseModel):
     model_config = {"frozen": True}
 
 
+class DrillPathInventory(BaseModel):
+    """Represents a single Tableau drill-path hierarchy within a datasource."""
+
+    name: str
+    fields: List[str] = Field(default_factory=list)
+
+    model_config = {"frozen": True}
+
+
 class CalculatedFieldInventory(BaseModel):
     """Represents a calculated field extracted from a data source."""
 
@@ -59,6 +68,7 @@ class DatasourceInventory(BaseModel):
     calculated_fields: List[CalculatedFieldInventory] = Field(
         default_factory=list)
     parameters: List[ParameterInventory] = Field(default_factory=list)
+    drill_paths: List[DrillPathInventory] = Field(default_factory=list)
 
     model_config = {"frozen": True}
 
