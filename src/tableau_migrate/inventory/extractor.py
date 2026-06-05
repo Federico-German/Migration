@@ -276,4 +276,4 @@ _FIELD_REF_RE = re.compile(r"\[([^\[\]]+)\]")
 
 def _extract_field_references(formula: str) -> List[str]:
     """Extract Tableau field references of the form [FieldName] from a formula."""
-    return [f"[{m}]" for m in _FIELD_REF_RE.findall(formula)]
+    return list(dict.fromkeys(f"[{m}]" for m in _FIELD_REF_RE.findall(formula)))

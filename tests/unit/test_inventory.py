@@ -327,3 +327,52 @@ def test_end_to_end_ingestion_and_inventory_from_twbx(simple_packaged_workbook_p
 
     assert inv is not None
     assert len(inv.datasources) >= 1
+
+
+# ---------------------------------------------------------------------------
+# BUG-007  referenced_fields deduplication (tasks 1.1–2.2)
+# ---------------------------------------------------------------------------
+
+@pytest.mark.unit
+def test_extract_field_references_deduplicates_repeated_fields():
+    """1.1 A field referenced multiple times appears only once in the result."""
+    from tableau_migrate.inventory.extractor import _extract_field_references
+
+    formula = "IF [Profit] > 0 THEN 1 ELSEIF [Profit] = 0 THEN 0 END"
+    assert _extract_field_references(formula) == ["[Profit]"]
+
+
+@pytest.mark.unit
+def test_extract_field_references_preserves_order_of_first_occurrence():
+    """1.2 First-occurrence order is preserved; duplicates are dropped."""
+    from tableau_migrate.inventory.extractor import _extract_field_references
+
+    assert _extract_field_references("[A] + [B] + [A]") == ["[A]", "[B]"]
+
+
+@pytest.mark.unit
+def test_extract_field_references_no_fields():
+    """1.3 A formula with no bracket references returns an empty list."""
+    from tableau_migrate.inventory.extractor import _extract_field_references
+
+    assert _extract_field_references("1 + 2") == []
+
+
+@pytest.mark.unit
+def test_profit_status_referenced_fields_deduplicated():
+    """2.1 BUG-007: profit_status formula produces exactly one [Profit] entry."""
+    from tableau_migrate.inventory.extractor import _extract_field_references
+
+    formula = "IF [Profit] > 0 THEN 'Profitable' ELSEIF [Profit] = 0 THEN 'Break Even' ELSE 'Loss' END"
+    result = _extract_field_references(formula)
+    assert result == ["[Profit]"]
+
+
+@pytest.mark.unit
+def test_order_value_tier_referenced_fields_deduplicated():
+    """2.2 BUG-007: order_value_tier formula produces exactly one [Sales] entry."""
+    from tableau_migrate.inventory.extractor import _extract_field_references
+
+    formula = "IF [Sales] >= 1000 THEN 'High' ELSEIF [Sales] >= 300 THEN 'Medium' ELSE 'Low' END"
+    result = _extract_field_references(formula)
+    assert result == ["[Sales]"]
