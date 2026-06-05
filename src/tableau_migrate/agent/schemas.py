@@ -52,6 +52,7 @@ class ViewSchema(BaseModel):
 
     name: str
     source_datasource: str
+    sql_table_name: Optional[str] = None
     fields: List[FieldSchema]
 
 

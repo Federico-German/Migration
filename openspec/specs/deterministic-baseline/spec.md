@@ -96,6 +96,15 @@ The system SHALL detect and set `primary_key: True` on at most one field per vie
 - **WHEN** a view contains a dimension field named `order_id` with datatype `integer`
 - **THEN** the baseline output has that field's `primary_key` set to `True`
 
+#### Scenario: Parameter-only datasource produces sql_table_name null in baseline view dict
+- **WHEN** every field in a datasource has `is_parameter=True`
+- **THEN** the baseline view dict has `sql_table_name: null` — not the datasource name
+- **AND** the output still validates as `EnrichedSemanticModel` without errors
+
+#### Scenario: Mixed datasource (parameters + regular fields) retains sql_table_name
+- **WHEN** a datasource contains at least one field with `is_parameter=False` alongside parameter fields
+- **THEN** `sql_table_name` is set from the datasource's connection metadata as normal
+
 #### Scenario: Baseline sets no primary key when no candidates exist
 - **WHEN** no field in a view matches primary key heuristics
 - **THEN** all fields have `primary_key` set to `False`

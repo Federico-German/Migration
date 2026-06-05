@@ -48,6 +48,16 @@ Each generated LookML object (view, dimension, measure, explore) SHALL have a co
 - **WHEN** a measure is generated in LookML
 - **THEN** a reasoning record documents: the source field, why it was classified as a measure, the LookML type chosen, the SQL expression, and any special handling (e.g., NULLIF)
 
+### Requirement: Parameter-only views use parameter blocks without sql_table_name
+
+Tableau parameters are runtime user-input variables with no backing database table. The generate phase SHALL recognize parameter-only views and produce structurally valid LookML.
+
+#### Scenario: Parameter-only view omits sql_table_name and uses parameter blocks
+- **WHEN** a view's semantic model contains only fields with `is_parameter: true`
+- **THEN** the generated `.view.lkml` MUST NOT include `sql_table_name`
+- **AND** every field MUST be rendered as a `parameter:` block — never `dimension:` or `measure:`
+- **AND** the `parameter:` block MUST include `type:` and `default_value:` where present
+
 ### Requirement: Write artifacts via tool
 The generate phase SHALL write LookML files via the `write_lookml_file` tool, not directly to the filesystem.
 

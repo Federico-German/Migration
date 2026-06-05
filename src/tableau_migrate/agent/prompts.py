@@ -158,6 +158,26 @@ view: <view_name> {
 - Use snake_case for all view and field names.
 - Use Title Case for all labels.
 
+## Parameter-only views
+
+If ALL fields in a view have `is_parameter: true`:
+- OMIT `sql_table_name` entirely — Tableau parameters have no backing table.
+- Render ONLY `parameter:` blocks — never `dimension:` or `measure:`.
+- Use the `parameter` block type with `type:`, `default_value:`, and
+  `allowed_value:` sub-fields as appropriate.
+
+Example:
+```lookml
+view: parameters {
+
+  parameter: sales_threshold {
+    label: "Sales Threshold"
+    type: number
+    default_value: "500"
+  }
+}
+```
+
 ## Rules
 
 - The output path is provided in the user message — use it exactly.

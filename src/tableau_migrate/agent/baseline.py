@@ -303,7 +303,10 @@ def build_deterministic_baseline(
 
     view_name = normalize_identifier(ds.label or ds.name)
 
-    if ds.db_schema and ds.table_name:
+    all_params = bool(ds.fields) and all(f.is_parameter for f in ds.fields)
+    if all_params:
+        sql_table_name = None
+    elif ds.db_schema and ds.table_name:
         sql_table_name = f"{ds.db_schema}.{ds.table_name}"
     elif ds.table_name:
         sql_table_name = ds.table_name
