@@ -201,6 +201,11 @@ def _normalize_datasources(
             ds.parameters,
             all_field_norm[reg_count + calc_count:],
         ):
+            assert raw_p.name, (
+                f"Parameter in datasource {ds.name!r} has no name "
+                "(original Tableau bracket name). "
+                "original_tableau_name cannot be set without it."
+            )
             param_label = raw_p.caption or _strip_brackets(raw_p.name)
             field_id = generate_id("field", norm_n, parent_id=ds_id)
             param_range = None

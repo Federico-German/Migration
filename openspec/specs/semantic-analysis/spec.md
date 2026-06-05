@@ -73,6 +73,21 @@ The LLM SHALL review and potentially improve field classifications from the dete
 - **WHEN** a field is classified
 - **THEN** a confidence score between 0.0 and 1.0 is assigned based on the LLM's assessment
 
+### Requirement: Semantic graph cross-datasource parameter edges
+The semantic graph builder SHALL emit a `calculated_field_depends_on_parameter` edge for every calculated field that references a Tableau parameter by its internal bracket name (e.g. `[Parameter 1]`). `NormalizedField.original_tableau_name` MUST be set for all `is_parameter=True` fields; this value is the authoritative key used to resolve cross-datasource parameter references in the graph index.
+
+#### Scenario: Cross-datasource parameter ref resolved via internal name
+- **WHEN** a calculated field in datasource A has `referenced_fields=["[Sales]", "[Parameter 1]"]` and the Parameters datasource contains a field with `original_tableau_name="[Parameter 1]"`
+- **THEN** `build_graph()` emits both `above_sales_threshold → sales (calculated_field_depends_on_field)` and `above_sales_threshold → parameter_1 (calculated_field_depends_on_parameter)`
+
+#### Scenario: Warning emitted when original_tableau_name is absent
+- **WHEN** a parameter field has `original_tableau_name=None` and a calculated field references it by its Tableau internal name (e.g. `[Parameter 1]`)
+- **THEN** `build_graph()` emits a WARNING log stating that the ref cannot be resolved and that `original_tableau_name` must be set, and the edge is silently omitted rather than raising an exception
+
+#### Scenario: original_tableau_name enforced at normalisation
+- **WHEN** `normalize_inventory()` processes a datasource containing a parameter column
+- **THEN** the resulting `NormalizedField` always has `original_tableau_name` set to the raw Tableau bracket name from the XML (e.g. `"[Parameter 1]"`)
+
 ### Requirement: Relationship inference
 The LLM SHALL infer relationships between datasources and fields that are not explicit in the XML, such as shared entities, implicit join keys, and duplicate fields across views.
 

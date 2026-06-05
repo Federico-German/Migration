@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import builtins
 import json
+import logging
 from typing import List
 
 import networkx as nx
@@ -169,6 +170,21 @@ def build_graph(normalized: NormalizedWorkbook) -> SemanticGraph:
                             target=global_ref_id,
                             type="calculated_field_depends_on_parameter",
                         ))
+                    elif global_ref_id is None:
+                        _unresolved = [
+                            f.id for ds in normalized.datasources
+                            for f in ds.fields
+                            if f.is_parameter and f.original_tableau_name is None
+                        ]
+                        if _unresolved:
+                            logging.getLogger(__name__).warning(
+                                "Cannot resolve ref %r for field %r: "
+                                "one or more parameter fields have "
+                                "original_tableau_name=None. "
+                                "Ensure NormalizedField.original_tableau_name "
+                                "is set for all is_parameter=True fields.",
+                                ref, field.id,
+                            )
 
     # Worksheet nodes
     # Build field lookup by raw name across all datasources for worksheet edges
