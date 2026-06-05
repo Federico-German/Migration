@@ -11,6 +11,7 @@ from tableau_migrate.inventory.models import (
     DashboardInventory,
     DatasourceInventory,
     FieldRef,
+    ParameterInventory,
     WorkbookInventory,
     WorksheetInventory,
 )
@@ -78,12 +79,26 @@ def _extract_datasources(
 
         fields: List[FieldRef] = []
         calculated_fields: List[CalculatedFieldInventory] = []
+        parameters: List[ParameterInventory] = []
 
         for col_el in ds_el.findall("column"):
             col_name = col_el.get("name") or ""
             datatype = col_el.get("datatype")
             role = col_el.get("role")
             aggregation = col_el.get("aggregation")
+
+            param_domain_type = col_el.get("param-domain-type")
+            if param_domain_type is not None:
+                parameters.append(
+                    ParameterInventory(
+                        name=col_name,
+                        caption=col_el.get("caption"),
+                        datatype=datatype,
+                        domain_type=param_domain_type,
+                        default_value=col_el.get("value"),
+                    )
+                )
+                continue
 
             calc_el = col_el.find("calculation")
             if calc_el is not None:
@@ -121,6 +136,7 @@ def _extract_datasources(
                 table_name=table_name,
                 fields=fields,
                 calculated_fields=calculated_fields,
+                parameters=parameters,
             )
         )
 

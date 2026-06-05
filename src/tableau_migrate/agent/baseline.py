@@ -228,6 +228,7 @@ def _strip_brackets(name: str) -> str:
 
 def build_deterministic_baseline(
     ds: NormalizedDatasource,
+    parameter_context: dict[str, str] | None = None,
 ) -> dict[str, Any]:
     """Build an ``EnrichedSemanticModel``-compatible dict from a
     ``NormalizedDatasource`` using only deterministic pipelines.
@@ -243,10 +244,17 @@ def build_deterministic_baseline(
     Returns:
         A dict that validates as ``EnrichedSemanticModel``.
     """
+    _params = parameter_context or {}
     field_schemas: list[dict[str, Any]] = []
 
     for nf in ds.fields:
         norm_name = nf.name
+
+        # Parameter fields: emit parameter metadata, skip classification
+        if nf.is_parameter:
+            field_schemas.append(_build_parameter_field_dict(nf))
+            continue
+
         cr = classify_field(nf, llm_enabled=False)
         mapping = map_category_to_lookml(
             cr.category, nf.datatype,
@@ -255,7 +263,9 @@ def build_deterministic_baseline(
 
         if nf.formula is not None:
             # Calculated field: translate formula to SQL
-            tr = translate_formula(nf.formula, llm_enabled=False)
+            tr = translate_formula(
+                nf.formula, llm_enabled=False, parameters=_params
+            )
             sql = tr.sql_candidate  # may be None
 
             if cr.category == "unsupported":
@@ -309,6 +319,36 @@ def build_deterministic_baseline(
         }],
         "relationships": [],
         "warnings": [],
+    }
+
+
+def _build_parameter_field_dict(nf: NormalizedDatasource) -> dict[str, Any]:
+    """Build a FieldSchema-compatible dict for a parameter NormalizedField."""
+    return {
+        "name": nf.name,
+        "original_name": nf.label,
+        "lookml_type": "dimension",
+        "datatype": nf.datatype or "string",
+        "sql": None,
+        "label": nf.label,
+        "description": None,
+        "migration_risk": "low",
+        "confidence": 1.0,
+        "reasoning": "parameter",
+        "needs_human_review": False,
+        "formula": None,
+        "primary_key": False,
+        "hidden": False,
+        "value_format_name": None,
+        "timeframes": None,
+        "measure_type": None,
+        "is_parameter": True,
+        "param_type": nf.datatype,
+        "param_default": nf.param_default_value,
+        "param_allowed_values": (
+            list(nf.param_allowed_values)
+            if nf.param_allowed_values else None
+        ),
     }
 
 
@@ -366,4 +406,8 @@ def _build_field_dict(
         "value_format_name": None,
         "timeframes": timeframes,
         "measure_type": measure_type,
+        "is_parameter": False,
+        "param_type": None,
+        "param_default": None,
+        "param_allowed_values": None,
     }

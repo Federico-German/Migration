@@ -130,6 +130,21 @@ def build_graph(normalized: NormalizedWorkbook) -> SemanticGraph:
             field_id_by_raw[(ds.id, field.label)] = field.id
             field_id_by_raw[(ds.id, f"[{field.label}]")] = field.id
 
+    # Build global field lookup for cross-datasource parameter resolution
+    # Key: label or bracket-label -> field_id (global, all datasources)
+    # Also indexes by normalized name so [sales_threshold] resolves too.
+    field_id_by_raw_global: dict[str, str] = {}
+    for ds in normalized.datasources:
+        for field in ds.fields:
+            field_id_by_raw_global[field.label] = field.id
+            field_id_by_raw_global[f"[{field.label}]"] = field.id
+            field_id_by_raw_global[field.name] = field.id
+            field_id_by_raw_global[f"[{field.name}]"] = field.id
+            if field.original_tableau_name:
+                field_id_by_raw_global[
+                    field.original_tableau_name
+                ] = field.id
+
     # Calculated field nodes and dependency edges
     for ds in normalized.datasources:
         for field in ds.fields:
@@ -145,6 +160,15 @@ def build_graph(normalized: NormalizedWorkbook) -> SemanticGraph:
                         target=ref_id,
                         type="calculated_field_depends_on_field",
                     ))
+                elif ref_id is None:
+                    # Cross-datasource fallback (e.g. parameter references)
+                    global_ref_id = field_id_by_raw_global.get(ref)
+                    if global_ref_id and global_ref_id != field.id:
+                        graph.add_edge(SemanticEdge(
+                            source=field.id,
+                            target=global_ref_id,
+                            type="calculated_field_depends_on_parameter",
+                        ))
 
     # Worksheet nodes
     # Build field lookup by raw name across all datasources for worksheet edges

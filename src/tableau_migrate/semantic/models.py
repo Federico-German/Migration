@@ -1,7 +1,7 @@
 """Pydantic models for the normalized semantic representation."""
 from __future__ import annotations
 
-from typing import List, Optional
+from typing import Any, Dict, List, Optional
 from pydantic import BaseModel, Field
 
 
@@ -16,6 +16,12 @@ class NormalizedField(BaseModel):
     formula: Optional[str] = None
     referenced_fields: List[str] = Field(default_factory=list)
     aggregation: Optional[str] = None
+    is_parameter: bool = False
+    param_domain_type: Optional[str] = None
+    param_default_value: Optional[str] = None
+    param_allowed_values: Optional[List[str]] = None
+    param_range: Optional[Dict[str, Any]] = None
+    original_tableau_name: Optional[str] = None
 
     model_config = {"frozen": True}
 

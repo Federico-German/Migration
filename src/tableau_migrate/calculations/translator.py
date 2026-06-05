@@ -120,6 +120,7 @@ def _validate_sql(sql: str) -> bool:
 def translate_formula(
     formula: str,
     llm_enabled: bool = False,
+    parameters: dict[str, str] | None = None,
 ) -> TranslationResult:
     """Translate a Tableau calculated-field formula to a SQL candidate.
 
@@ -135,6 +136,7 @@ def translate_formula(
         A TranslationResult with status, optional SQL candidate, and metadata.
     """
     stripped = formula.strip()
+    _params = parameters or {}
 
     # --- Hard-reject: table calculations (LLM cannot override) ---
     if _TABLE_CALC_RE.search(stripped):
@@ -168,12 +170,12 @@ def translate_formula(
     # --- IIF(condition, true, false [, null_val]) ---
     m = _IIF_RE.match(stripped)
     if m:
-        condition = _translate_condition(m.group(1).strip())
-        true_val = _translate_value(m.group(2).strip())
-        false_val = _translate_value(m.group(3).strip())
+        condition = _translate_condition(m.group(1).strip(), _params)
+        true_val = _translate_value(m.group(2).strip(), _params)
+        false_val = _translate_value(m.group(3).strip(), _params)
         null_val = m.group(4)
         if null_val is not None:
-            null_val = _translate_value(null_val.strip())
+            null_val = _translate_value(null_val.strip(), _params)
             # Extract field from condition for IS NULL check
             field_m = re.match(r"(\[[^\]]+\])", m.group(1).strip())
             if field_m:
@@ -202,11 +204,12 @@ def translate_formula(
         else_clause = m.group(3)
         parts = [f"CASE {field_sql}"]
         for wm in _WHEN_THEN_RE.finditer(when_block):
-            val = _translate_value(wm.group(1).strip())
-            result_v = _translate_value(wm.group(2).strip())
+            val = _translate_value(wm.group(1).strip(), _params)
+            result_v = _translate_value(wm.group(2).strip(), _params)
             parts.append(f"WHEN {val} THEN {result_v}")
         if else_clause:
-            parts.append(f"ELSE {_translate_value(else_clause.strip())}")
+            parts.append(
+                f"ELSE {_translate_value(else_clause.strip(), _params)}")
         parts.append("END")
         sql = " ".join(parts)
         return TranslationResult(
@@ -304,9 +307,9 @@ def translate_formula(
     # --- Simple IF/THEN/ELSE ---
     m = _IF_THEN_ELSE_RE.match(stripped)
     if m:
-        condition = _translate_condition(m.group(1).strip())
-        then_val = _translate_value(m.group(2).strip())
-        else_val = _translate_value(m.group(3).strip())
+        condition = _translate_condition(m.group(1).strip(), _params)
+        then_val = _translate_value(m.group(2).strip(), _params)
+        else_val = _translate_value(m.group(3).strip(), _params)
         sql = f"CASE WHEN {condition} THEN {then_val} ELSE {else_val} END"
         return TranslationResult(
             status="supported",
@@ -321,7 +324,12 @@ def translate_formula(
         for part in parts:
             part = part.strip()
             if part.startswith("["):
-                sql_parts.append(_field_name_to_sql(part))
+                if part in _params:
+                    sql_parts.append(
+                        f"{{% parameter {_params[part]} %}}"
+                    )
+                else:
+                    sql_parts.append(_field_name_to_sql(part))
             else:
                 sql_parts.append(part)
         sql = "CONCAT(" + ", ".join(sql_parts) + ")"
@@ -334,9 +342,11 @@ def translate_formula(
     # --- Row-level arithmetic: [A] op [B] ---
     m = _ROW_ARITH_RE.match(stripped)
     if m:
-        left = _field_name_to_sql(m.group(1))
+        left = _params.get(m.group(
+            1)) and f"{{% parameter {_params[m.group(1)]} %}}" or _field_name_to_sql(m.group(1))
         op = m.group(2)
-        right = _field_name_to_sql(m.group(3))
+        right = _params.get(m.group(
+            3)) and f"{{% parameter {_params[m.group(3)]} %}}" or _field_name_to_sql(m.group(3))
         sql = f"{left} {op} {right}"
         return TranslationResult(
             status="supported",
@@ -369,23 +379,35 @@ def translate_formula(
     )
 
 
-def _translate_condition(expr: str) -> str:
+def _translate_condition(
+    expr: str,
+    parameters: dict[str, str] | None = None,
+) -> str:
     """Lightly translate a Tableau condition expression to SQL."""
-    # Replace [FieldName] with sql column refs
-    result = re.sub(
-        r"\[([^\]]+)\]",
-        lambda m: _field_name_to_sql(f"[{m.group(1)}]"),
-        expr,
-    )
+    _params = parameters or {}
+
+    def _replace_ref(m: re.Match) -> str:
+        bracket = f"[{m.group(1)}]"
+        if bracket in _params:
+            return f"{{% parameter {_params[bracket]} %}}"
+        return _field_name_to_sql(bracket)
+
+    result = re.sub(r"\[([^\]]+)\]", _replace_ref, expr)
     # Convert Tableau double-quoted strings to SQL single-quoted strings
     result = re.sub(r'"([^"]*)"', r"'\1'", result)
     return result
 
 
-def _translate_value(expr: str) -> str:
+def _translate_value(
+    expr: str,
+    parameters: dict[str, str] | None = None,
+) -> str:
     """Translate a THEN/ELSE value: field ref or quoted string."""
+    _params = parameters or {}
     expr = expr.strip()
     if expr.startswith("["):
+        if expr in _params:
+            return f"{{% parameter {_params[expr]} %}}"
         return _field_name_to_sql(expr)
     # Convert Tableau double-quoted strings to SQL single-quoted strings
     if expr.startswith('"') and expr.endswith('"'):

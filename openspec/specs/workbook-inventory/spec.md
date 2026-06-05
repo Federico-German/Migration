@@ -36,6 +36,14 @@ The system SHALL extract an inventory of Tableau workbook contents that includes
 - **WHEN** a `<column>` element has no `aggregation` attribute
 - **THEN** the corresponding record has `aggregation` set to `None`
 
+#### Scenario: Parameters are extracted from the Parameters datasource
+- **WHEN** the workbook contains a datasource with `<column>` elements that have a `param-domain-type` attribute
+- **THEN** each such column is extracted as a `ParameterInventory` (not as a `FieldRef` or `CalculatedFieldInventory`) and added to `DatasourceInventory.parameters`
+
+#### Scenario: Parameters do not appear in fields or calculated_fields lists
+- **WHEN** a `<column>` element has a `param-domain-type` attribute
+- **THEN** it does not appear in `DatasourceInventory.fields` or `DatasourceInventory.calculated_fields`
+
 ### Requirement: Tolerate missing optional metadata
 
 The system SHALL continue inventory extraction when optional Tableau metadata is missing and SHALL record structured warnings rather than failing the run.

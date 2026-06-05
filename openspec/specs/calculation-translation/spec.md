@@ -40,6 +40,18 @@ The system SHALL detect and translate the following subset of Tableau calculated
 - **WHEN** a calculated field uses `ROUND(expression, decimals)`
 - **THEN** the system produces `ROUND(expression, decimals)` in SQL
 
+#### Scenario: Parameter reference in IF/THEN/ELSE emits liquid syntax
+- **WHEN** a formula is `IF [Sales] >= [Parameter 1] THEN "Above" ELSE "Below" END` and `[Parameter 1]` is a known parameter with normalized name `sales_threshold`
+- **THEN** the SQL candidate contains `{% parameter sales_threshold %}` in place of a bare column name
+
+#### Scenario: Parameter reference in arithmetic emits liquid syntax
+- **WHEN** a formula is `[Sales] * [Parameter 1]` and `[Parameter 1]` is a known parameter with normalized name `discount_rate`
+- **THEN** the SQL candidate is `sales * {% parameter discount_rate %}`
+
+#### Scenario: No parameter context leaves behavior unchanged
+- **WHEN** `translate_formula()` is called without a `parameters` argument (or with an empty dict)
+- **THEN** all `[FieldName]` references are converted to bare column names as before (backward compatible)
+
 ### Requirement: Detect and isolate unsupported and high-risk calculations
 
 The system SHALL detect Tableau table calculations, complex or nested LOD expressions, calculations dependent on Tableau-specific addressing or partitioning behavior, and visual-level calculations, and SHALL mark them as `unsupported` or `needs_human_review` without emitting LookML for them.

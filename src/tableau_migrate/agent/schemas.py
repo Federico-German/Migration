@@ -41,6 +41,10 @@ class FieldSchema(BaseModel):
     value_format_name: Optional[str]
     timeframes: Optional[List[str]]
     measure_type: Optional[str]
+    is_parameter: bool = False
+    param_type: Optional[str] = None
+    param_default: Optional[str] = None
+    param_allowed_values: Optional[List[str]] = None
 
 
 class ViewSchema(BaseModel):

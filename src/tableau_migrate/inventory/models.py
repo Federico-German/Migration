@@ -16,6 +16,21 @@ class FieldRef(BaseModel):
     model_config = {"frozen": True}
 
 
+class ParameterInventory(BaseModel):
+    """Represents a Tableau parameter extracted from a datasource."""
+
+    name: str
+    caption: Optional[str] = None
+    datatype: Optional[str] = None
+    domain_type: str
+    default_value: Optional[str] = None
+    range_min: Optional[str] = None
+    range_max: Optional[str] = None
+    allowed_values: List[str] = Field(default_factory=list)
+
+    model_config = {"frozen": True}
+
+
 class CalculatedFieldInventory(BaseModel):
     """Represents a calculated field extracted from a data source."""
 
@@ -43,6 +58,7 @@ class DatasourceInventory(BaseModel):
     fields: List[FieldRef] = Field(default_factory=list)
     calculated_fields: List[CalculatedFieldInventory] = Field(
         default_factory=list)
+    parameters: List[ParameterInventory] = Field(default_factory=list)
 
     model_config = {"frozen": True}
 

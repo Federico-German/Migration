@@ -151,15 +151,17 @@ def _normalize_datasources(
             )
         ds_id = generate_id("datasource", ds_norm, parent_id=workbook_id)
 
-        # Combine regular fields and calculated fields for collision resolution.
-        # Calculated fields: prefer caption over internal Tableau name.
+        # Combine regular fields, calculated fields, and parameters for
+        # collision resolution. Parameters: prefer caption over bracket name.
         all_field_names = (
             [f.name for f in ds.fields]
             + [c.caption or c.name for c in ds.calculated_fields]
+            + [p.caption or _strip_brackets(p.name) for p in ds.parameters]
         )
         all_field_norm = resolve_collisions(all_field_names)
 
         reg_count = len(ds.fields)
+        calc_count = len(ds.calculated_fields)
         norm_fields: List[NormalizedField] = []
 
         for raw_f, norm_n in zip(ds.fields, all_field_norm[:reg_count]):
@@ -177,7 +179,8 @@ def _normalize_datasources(
             )
 
         for raw_c, norm_n in zip(
-            ds.calculated_fields, all_field_norm[reg_count:]
+            ds.calculated_fields,
+            all_field_norm[reg_count:reg_count + calc_count],
         ):
             field_label = raw_c.caption or _strip_brackets(raw_c.name)
             field_id = generate_id("field", norm_n, parent_id=ds_id)
@@ -191,6 +194,36 @@ def _normalize_datasources(
                     formula=raw_c.formula,
                     referenced_fields=raw_c.referenced_fields,
                     aggregation=raw_c.aggregation,
+                )
+            )
+
+        for raw_p, norm_n in zip(
+            ds.parameters,
+            all_field_norm[reg_count + calc_count:],
+        ):
+            param_label = raw_p.caption or _strip_brackets(raw_p.name)
+            field_id = generate_id("field", norm_n, parent_id=ds_id)
+            param_range = None
+            if raw_p.range_min is not None or raw_p.range_max is not None:
+                param_range = {
+                    "min": raw_p.range_min,
+                    "max": raw_p.range_max,
+                }
+            norm_fields.append(
+                NormalizedField(
+                    id=field_id,
+                    name=norm_n,
+                    label=param_label,
+                    datatype=raw_p.datatype,
+                    is_parameter=True,
+                    param_domain_type=raw_p.domain_type,
+                    param_default_value=raw_p.default_value,
+                    param_allowed_values=(
+                        list(raw_p.allowed_values)
+                        if raw_p.allowed_values else None
+                    ),
+                    param_range=param_range,
+                    original_tableau_name=raw_p.name,
                 )
             )
 

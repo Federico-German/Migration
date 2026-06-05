@@ -194,11 +194,24 @@ def run_analyze_phase(state: dict[str, Any]) -> dict[str, Any]:
     all_relationships: list[dict] = []
     all_warnings: list[str] = []
 
+    # Build parameter_context: maps original Tableau bracket name → normalized
+    # LookML name, so calculated fields get {% parameter name %} liquid tags.
+    parameter_context: dict[str, str] = {}
+    for _ds in datasources_iter:
+        for _f in _ds.fields:
+            if _f.is_parameter:
+                if _f.original_tableau_name:
+                    parameter_context[_f.original_tableau_name] = _f.name
+                parameter_context[f"[{_f.label}]"] = _f.name
+                parameter_context[f"[{_f.name}]"] = _f.name
+
     for ds in datasources_iter:
         ds_name = ds.name
 
         # 1. Build deterministic baseline — always succeeds
-        baseline = build_deterministic_baseline(ds)
+        baseline = build_deterministic_baseline(
+            ds, parameter_context=parameter_context
+        )
         baseline_dump = baseline
 
         # Count fields for user message summary

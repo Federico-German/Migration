@@ -1,0 +1,55 @@
+<?xml version='1.0' encoding='utf-8' ?>
+<workbook source-build='2023.1.0' source-platform='mac' version='21.2'>
+  <datasources>
+    <datasource caption='Parameters' name='Parameters'>
+      <column caption='Sales Threshold' datatype='integer' name='[Parameter 1]' param-domain-type='range' role='measure' type='quantitative' value='500'>
+        <range granularity='1' max='10000' min='0' />
+      </column>
+      <column caption='Select Region' datatype='string' name='[Parameter 2]' param-domain-type='list' role='dimension' type='nominal' value='East'>
+        <members>
+          <member alias='East' value='East' />
+          <member alias='West' value='West' />
+          <member alias='South' value='South' />
+          <member alias='North' value='North' />
+        </members>
+      </column>
+      <column caption='Start Date' datatype='date' name='[Parameter 3]' param-domain-type='range' role='dimension' type='ordinal' value='2020-01-01'>
+        <range />
+      </column>
+      <column caption='Free Text' datatype='string' name='[Parameter 4]' param-domain-type='all' role='dimension' type='nominal' value='default' />
+    </datasource>
+    <datasource caption='Sales Data' name='salesdata' inline='true'>
+      <connection class='textscan' dbname='/data/sales.csv' server='' />
+      <column datatype='real' name='[Sales]' role='measure' type='quantitative' caption='Sales' />
+      <column datatype='string' name='[Region]' role='dimension' type='nominal' caption='Region' />
+      <column datatype='string' name='[Above Below]' role='dimension' type='nominal' caption='Above Below'>
+        <calculation class='tableau' formula='IF [Sales] &gt;= [Parameter 1] THEN &quot;Above Threshold&quot; ELSE &quot;Below Threshold&quot; END' />
+      </column>
+    </datasource>
+  </datasources>
+  <worksheets>
+    <worksheet name='Sales Analysis'>
+      <table>
+        <view>
+          <datasources>
+            <datasource caption='Sales Data' name='salesdata' />
+          </datasources>
+          <datasource-dependencies datasource='salesdata'>
+            <column datatype='real' name='[Sales]' role='measure' type='quantitative' />
+            <column datatype='string' name='[Above Below]' role='dimension' type='nominal' />
+          </datasource-dependencies>
+        </view>
+        <style />
+      </table>
+    </worksheet>
+  </worksheets>
+  <dashboards>
+    <dashboard name='Sales Dashboard'>
+      <zones>
+        <zone type='layout-basic' w='1000' h='800'>
+          <zone type='worksheet' name='Sales Analysis' w='1000' h='800' />
+        </zone>
+      </zones>
+    </dashboard>
+  </dashboards>
+</workbook>

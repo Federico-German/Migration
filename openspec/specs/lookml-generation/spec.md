@@ -2,7 +2,7 @@
 
 ### Requirement: Generate LookML artifacts for supported objects
 
-The system SHALL generate initial LookML files including a model file, one or more view files, explore definitions, dimensions, measures, and date dimension groups for supported semantic objects.
+The system SHALL generate initial LookML files including a model file, one or more view files, explore definitions, dimensions, measures, date dimension groups, and parameter blocks for supported semantic objects.
 
 #### Scenario: Data source produces a view file
 - **WHEN** a table-like data source is processed
@@ -23,6 +23,22 @@ The system SHALL generate initial LookML files including a model file, one or mo
 #### Scenario: Supported calculated measure produces SQL candidate
 - **WHEN** a calculated field is classified `calculated_measure` and its translation succeeded
 - **THEN** the view file contains a `measure:` block whose `sql:` clause uses LookML field references (e.g., `${total_profit} / NULLIF(${total_sales}, 0)`)
+
+#### Scenario: Parameter produces a LookML parameter block
+- **WHEN** a normalized field has `is_parameter=True`
+- **THEN** the view file contains a `parameter:` block with the correct LookML type, `default_value`, and `allowed_value` blocks (for list parameters)
+
+#### Scenario: Parameter blocks precede dimensions in view output
+- **WHEN** a view contains both parameters and regular fields
+- **THEN** `parameter:` blocks appear after `sql_table_name` and before any `dimension:`, `measure:`, or `dimension_group:` blocks
+
+#### Scenario: Parameter-only view omits sql_table_name
+- **WHEN** a view contains only `parameter:` blocks and no regular fields
+- **THEN** the view file does not include a `sql_table_name:` line
+
+#### Scenario: Liquid tags are preserved during field-reference substitution
+- **WHEN** a SQL candidate contains `{% parameter name %}` liquid tags alongside bare column refs
+- **THEN** `_tableau_refs_to_lookml()` converts bare column refs to `${field}` syntax but leaves `{% ... %}` content unchanged
 
 ### Requirement: Exclude unsupported items from valid LookML
 

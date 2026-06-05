@@ -71,11 +71,22 @@ def render_view(ds: NormalizedDatasource) -> ViewArtifact:
     else:
         sql_table_name = ds.name
 
+    all_params = all(f.is_parameter for f in ds.fields) if ds.fields else False
+
     lines.append(f"view: {ds.name} {{")
-    lines.append(f"  sql_table_name: {sql_table_name} ;;")
+    if not all_params:
+        lines.append(f"  sql_table_name: {sql_table_name} ;;")
     lines.append("")
 
+    # Parameters first, then regular fields
     for field in ds.fields:
+        if field.is_parameter:
+            lines.extend(_render_parameter(field))
+            lines.append("")
+
+    for field in ds.fields:
+        if field.is_parameter:
+            continue
         rendered, excl = _render_field(field)
         if excl:
             excluded.append(field.name)
@@ -90,6 +101,40 @@ def render_view(ds: NormalizedDatasource) -> ViewArtifact:
         content="\n".join(lines),
         excluded_fields=excluded,
     )
+
+
+# ---------------------------------------------------------------------------
+# Parameter rendering
+# ---------------------------------------------------------------------------
+
+_PARAM_TYPE_MAP: dict[str, str] = {
+    "integer": "number",
+    "real": "number",
+    "string": "string",
+    "date": "date",
+    "datetime": "date_time",
+    "boolean": "yesno",
+}
+
+
+def _render_parameter(field: NormalizedField) -> List[str]:
+    """Render a LookML parameter block for a parameter NormalizedField."""
+    datatype = (field.datatype or "string").lower()
+    lkml_type = _PARAM_TYPE_MAP.get(datatype, "string")
+    lines: List[str] = [
+        f"  parameter: {field.name} {{",
+        f"    label: \"{field.label}\"",
+        f"    type: {lkml_type}",
+    ]
+    if field.param_default_value is not None:
+        lines.append(f"    default_value: \"{field.param_default_value}\"")
+    if field.param_allowed_values:
+        for val in field.param_allowed_values:
+            lines.append("    allowed_value: {")
+            lines.append(f"      value: \"{val}\"")
+            lines.append("    }")
+    lines.append("  }")
+    return lines
 
 
 def _is_unsupported(field: NormalizedField) -> bool:
@@ -197,9 +242,29 @@ def _render_calculated_field(
 
 
 def _tableau_refs_to_lookml(sql: str) -> str:
-    """Convert plain column refs in SQL to LookML ${field_name} references."""
+    """Convert plain column refs in SQL to LookML ${field_name} references.
+
+    Liquid tags ({% ... %}) are protected from substitution via placeholders.
+    """
+    # Protect liquid tags with placeholders
+    liquid_tags: List[str] = []
+
+    def _stash_liquid(m: re.Match) -> str:
+        liquid_tags.append(m.group(0))
+        return f"__LIQUID_{len(liquid_tags) - 1}__"
+
+    protected = re.sub(r"\{%[^%]*%\}", _stash_liquid, sql)
+
     def replace(m: re.Match) -> str:
         name = m.group(1)
         return f"${{{name}}}"
-    # Match bare identifiers that look like field names (not SUM/NULLIF/etc.)
-    return re.sub(r"\b([a-z][a-z0-9_]*)\b(?!\s*\()", replace, sql)
+
+    converted = re.sub(
+        r"\b([a-z][a-z0-9_]*)\b(?!\s*\()", replace, protected
+    )
+
+    # Restore liquid tags
+    for i, tag in enumerate(liquid_tags):
+        converted = converted.replace(f"__LIQUID_{i}__", tag)
+
+    return converted
