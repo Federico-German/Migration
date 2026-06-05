@@ -13,7 +13,7 @@ from dotenv import load_dotenv
 
 from tableau_migrate.agent.graph import build_graph
 from tableau_migrate.agent.logging import RunLogger
-from tableau_migrate.decisions.engine import UnsupportedFeatureEntry
+from tableau_migrate.decisions.engine import MigrationDecisionLogEntry, UnsupportedFeatureEntry
 from tableau_migrate.reporting.writers import (
     MigrationRunResult,
     write_run_artifacts,
@@ -81,20 +81,17 @@ def build_result(
         }
         for f in all_fields
     ]
-    unsupported_features = [
-        UnsupportedFeatureEntry(
-            feature_type=f.get("migration_risk", "unsupported"),
-            source_object_id=f.get("original_name") or f.get("name", ""),
-            reason=f.get("formula", "Unsupported Tableau feature"),
-            recommended_next_action="Manual migration required.",
-        )
-        for f in all_fields
-        if f.get("lookml_type") == "unsupported"
-    ]
     return MigrationRunResult(
         output_dir=output_dir,
         field_mappings=field_mappings,
-        unsupported_features=unsupported_features,
+        decision_log=[
+            MigrationDecisionLogEntry(**e)
+            for e in final_state.get("decision_log", [])
+        ],
+        unsupported_features=[
+            UnsupportedFeatureEntry(**e)
+            for e in final_state.get("unsupported_features", [])
+        ],
         inventory_json=json.dumps(
             final_state.get("raw_inventory") or {}
         ),
@@ -133,6 +130,8 @@ def analyze(
         "needs_refinement": False,
         "refinement_feedback": "",
         "refinement_count": 0,
+        "decision_log": [],
+        "unsupported_features": [],
         "pending_human_decisions": [],
         "human_responses": [],
         "messages": [],
@@ -267,6 +266,8 @@ def migrate(
         "needs_refinement": False,
         "refinement_feedback": "",
         "refinement_count": 0,
+        "decision_log": [],
+        "unsupported_features": [],
         "pending_human_decisions": [],
         "human_responses": [],
         "messages": [],

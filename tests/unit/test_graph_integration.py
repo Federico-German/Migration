@@ -91,6 +91,8 @@ def _make_initial_state(twb_path, output_dir, llm=None):
         "raw_inventory": {},
         "semantic_model": {},
         "reasoning_log": [],
+        "decision_log": [],
+        "unsupported_features": [],
         "migration_plan": {},
         "generated_artifacts": {},
         "validation_results": [],
@@ -101,6 +103,26 @@ def _make_initial_state(twb_path, output_dir, llm=None):
         "human_responses": [],
         "messages": [],
     }
+
+
+class TestFiveNodeTopology:
+    """9.1 — graph has decide node; decision_log populated after full run."""
+
+    def test_graph_has_decide_node(self):
+        from tableau_migrate.agent.hitl import build_auto_graph
+        graph = build_auto_graph()
+        assert "decide" in set(graph.nodes)
+
+    def test_decision_log_populated_after_full_run(self, tmp_path):
+        from tableau_migrate.agent.hitl import build_auto_graph
+        mock_llm = _make_mock_llm_for_graph(tmp_path)
+        graph = build_auto_graph()
+        state = _make_initial_state(
+            str(SIMPLE_TWB), str(tmp_path), llm=mock_llm
+        )
+        result = graph.invoke(state)
+        assert "decision_log" in result
+        assert isinstance(result["decision_log"], list)
 
 
 class TestFullGraphTraversal:

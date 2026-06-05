@@ -128,6 +128,48 @@ class TestReasoningLogReducer:
         assert reasoning_log_reducer(a, b) == operator.add(a, b)
 
 
+class TestDecisionOutputFields:
+    """decision_log and unsupported_features fields with append-only reducers."""
+
+    def test_decision_log_field_exists(self):
+        annotations = MigrationState.__annotations__
+        assert "decision_log" in annotations
+
+    def test_unsupported_features_field_exists(self):
+        annotations = MigrationState.__annotations__
+        assert "unsupported_features" in annotations
+
+    def test_decision_log_reducer_appends(self):
+        from tableau_migrate.agent.state import decision_log_reducer
+        existing = [{"object_id": "a"}]
+        new = [{"object_id": "b"}]
+        result = decision_log_reducer(existing, new)
+        assert result == [{"object_id": "a"}, {"object_id": "b"}]
+
+    def test_unsupported_features_reducer_appends(self):
+        from tableau_migrate.agent.state import decision_log_reducer
+        existing = [{"feature_type": "x"}]
+        new = [{"feature_type": "y"}]
+        result = decision_log_reducer(existing, new)
+        assert result == [{"feature_type": "x"}, {"feature_type": "y"}]
+
+    def test_decision_log_is_annotated_with_reducer(self):
+        import typing
+        hints = typing.get_type_hints(MigrationState, include_extras=True)
+        ann = hints["decision_log"]
+        assert hasattr(ann, "__metadata__"), (
+            "decision_log should be Annotated with a reducer"
+        )
+
+    def test_unsupported_features_is_annotated_with_reducer(self):
+        import typing
+        hints = typing.get_type_hints(MigrationState, include_extras=True)
+        ann = hints["unsupported_features"]
+        assert hasattr(ann, "__metadata__"), (
+            "unsupported_features should be Annotated with a reducer"
+        )
+
+
 class TestMigrationStateIsTypedDict:
     """Verify MigrationState is a proper TypedDict."""
 

@@ -23,6 +23,13 @@ def reasoning_log_reducer(
     return operator.add(existing, new)
 
 
+def decision_log_reducer(
+    existing: list[dict], new: list[dict]
+) -> list[dict]:
+    """Append-only reducer for decision_log and unsupported_features fields."""
+    return operator.add(existing, new)
+
+
 def messages_reducer(
     existing: list, new: list
 ) -> list:
@@ -67,6 +74,10 @@ class MigrationState(TypedDict):
     needs_refinement: bool
     refinement_feedback: str
     refinement_count: int
+
+    # Decision output (from decide phase)
+    decision_log: Annotated[list[dict[str, Any]], decision_log_reducer]
+    unsupported_features: Annotated[list[dict[str, Any]], decision_log_reducer]
 
     # Human-in-the-loop
     pending_human_decisions: list[dict[str, Any]]

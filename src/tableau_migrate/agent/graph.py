@@ -14,6 +14,7 @@ from langgraph.graph import END, StateGraph
 
 from tableau_migrate.agent.phases import (
     run_analyze_phase,
+    run_decide_phase,
     run_generate_phase,
     run_ingest_phase,
     run_validate_phase,
@@ -26,7 +27,7 @@ MAX_REFINEMENT_RETRIES: int = 2
 def should_stop_after(
     state: dict[str, Any],
 ) -> Literal["generate", "end"]:
-    """Conditional edge function from analyze node.
+    """Conditional edge function from decide node.
 
     Routes to END when ``state["config"]["stop_after"]`` is ``"analyze"``.
     Routes to generate otherwise (normal full-pipeline execution).
@@ -71,13 +72,15 @@ def build_graph(
 
     graph.add_node("ingest", run_ingest_phase)
     graph.add_node("analyze", run_analyze_phase)
+    graph.add_node("decide", run_decide_phase)
     graph.add_node("generate", run_generate_phase)
     graph.add_node("validate", run_validate_phase)
 
     graph.set_entry_point("ingest")
     graph.add_edge("ingest", "analyze")
+    graph.add_edge("analyze", "decide")
     graph.add_conditional_edges(
-        "analyze",
+        "decide",
         should_stop_after,
         {"generate": "generate", "end": END},
     )

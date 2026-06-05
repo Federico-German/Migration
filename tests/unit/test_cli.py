@@ -371,6 +371,106 @@ def test_analyze_uses_agent_graph_not_direct_calls(
 
 
 # ---------------------------------------------------------------------------
+# 7.1 / 7.2  build_result reads decision_log and unsupported_features from state
+# ---------------------------------------------------------------------------
+
+@pytest.mark.unit
+def test_build_result_populates_decision_log_from_state(tmp_path):
+    """7.1 build_result reads decision_log entries from final_state, not synthesized."""
+    from tableau_migrate.cli import build_result
+
+    entry = {
+        "object_id": "orders.order_id",
+        "object_type": "field",
+        "original_name": "[Order ID]",
+        "decision": "dimension",
+        "confidence": 0.95,
+        "reason": "classified",
+        "source": "auto",
+        "assumptions": "",
+        "human_review_recommended": False,
+        "provider": None,
+        "model": None,
+        "input_summary": None,
+        "output_summary": None,
+    }
+    final_state = {
+        "semantic_model": {"views": []},
+        "raw_inventory": {},
+        "normalized_model": "",
+        "semantic_graph_json": "",
+        "decision_log": [entry],
+        "unsupported_features": [],
+    }
+    result = build_result(final_state, tmp_path)
+    assert len(result.decision_log) == 1
+    assert result.decision_log[0].object_id == "orders.order_id"
+
+
+@pytest.mark.unit
+def test_build_result_populates_unsupported_features_from_state(tmp_path):
+    """7.2 build_result reads unsupported_features from state, not synthesized."""
+    from tableau_migrate.cli import build_result
+
+    uf_entry = {
+        "feature_type": "unsupported",
+        "source_object_id": "orders.bad_calc",
+        "reason": "Unsupported formula",
+        "recommended_next_action": "Manual migration required.",
+    }
+    final_state = {
+        "semantic_model": {
+            "views": [{
+                "name": "orders",
+                "fields": [{
+                    "name": "bad_calc",
+                    "original_name": "[Bad Calc]",
+                    "lookml_type": "unsupported",
+                    "confidence": 0.9,
+                    "formula": "some_formula",
+                }],
+            }],
+        },
+        "raw_inventory": {},
+        "normalized_model": "",
+        "semantic_graph_json": "",
+        "decision_log": [],
+        "unsupported_features": [uf_entry],
+    }
+    result = build_result(final_state, tmp_path)
+    assert len(result.unsupported_features) == 1
+    assert result.unsupported_features[0].source_object_id == "orders.bad_calc"
+
+
+@pytest.mark.unit
+def test_build_result_does_not_synthesize_unsupported_from_fields(tmp_path):
+    """7.2 build_result uses state unsupported_features, ignores field lookml_type."""
+    from tableau_migrate.cli import build_result
+
+    final_state = {
+        "semantic_model": {
+            "views": [{
+                "name": "orders",
+                "fields": [{
+                    "name": "bad_calc",
+                    "original_name": "[Bad Calc]",
+                    "lookml_type": "unsupported",
+                    "confidence": 0.9,
+                    "formula": "x",
+                }],
+            }],
+        },
+        "raw_inventory": {},
+        "normalized_model": "",
+        "semantic_graph_json": "",
+        "decision_log": [],
+        "unsupported_features": [],
+    }
+    result = build_result(final_state, tmp_path)
+    assert result.unsupported_features == []
+
+
+# ---------------------------------------------------------------------------
 # 5.3  analyze output files same as old direct-call path (regression)
 # ---------------------------------------------------------------------------
 

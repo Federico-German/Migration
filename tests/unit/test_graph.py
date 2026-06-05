@@ -38,15 +38,20 @@ class TestStopAfterConditionalEdge:
 
 
 class TestGraphConstruction:
-    """Graph has four phase nodes with correct edges."""
+    """Graph has five phase nodes with correct edges."""
 
-    def test_graph_has_four_nodes(self):
+    def test_graph_has_five_nodes(self):
         graph = build_graph()
         node_names = set(graph.nodes)
         assert "ingest" in node_names
         assert "analyze" in node_names
+        assert "decide" in node_names
         assert "generate" in node_names
         assert "validate" in node_names
+
+    def test_graph_has_decide_node(self):
+        graph = build_graph()
+        assert "decide" in set(graph.nodes)
 
     def test_graph_compiles_without_error(self):
         graph = build_graph()
@@ -55,6 +60,66 @@ class TestGraphConstruction:
     def test_max_refinement_retries_is_bounded(self):
         assert MAX_REFINEMENT_RETRIES >= 1
         assert MAX_REFINEMENT_RETRIES <= 5
+
+
+class TestDecideNodeTopology:
+    """5.1-5.3 — decide node sits between analyze and generate."""
+
+    def test_should_stop_after_is_used_after_decide_not_analyze(self):
+        from tableau_migrate.agent.graph import should_stop_after
+        state = {"config": {"stop_after": "analyze"}}
+        assert should_stop_after(state) == "end"
+
+    def test_stop_after_analyze_ends_after_decide(self):
+        from unittest.mock import patch, MagicMock
+        from tableau_migrate.agent.graph import build_graph
+
+        call_order = []
+
+        def fake_ingest(state):
+            call_order.append("ingest")
+            return {"raw_inventory": {}, "normalized_model": "", "semantic_graph_json": ""}
+
+        def fake_analyze(state):
+            call_order.append("analyze")
+            return {"semantic_model": {"views": []}, "reasoning_log": []}
+
+        def fake_decide(state):
+            call_order.append("decide")
+            return {"decision_log": [], "unsupported_features": [], "warnings": {"decide": []}}
+
+        with patch("tableau_migrate.agent.graph.run_ingest_phase", fake_ingest), \
+                patch("tableau_migrate.agent.graph.run_analyze_phase", fake_analyze), \
+                patch("tableau_migrate.agent.graph.run_decide_phase", fake_decide):
+            graph = build_graph()
+            initial_state = {
+                "input_path": "/fake/workbook.twb",
+                "output_dir": "/fake/output",
+                "mode": "auto",
+                "config": {"stop_after": "analyze"},
+                "raw_inventory": {},
+                "normalized_model": "",
+                "semantic_graph_json": "",
+                "semantic_model": {},
+                "reasoning_log": [],
+                "decision_log": [],
+                "unsupported_features": [],
+                "migration_plan": {},
+                "generated_artifacts": {},
+                "validation_results": [],
+                "needs_refinement": False,
+                "refinement_feedback": "",
+                "refinement_count": 0,
+                "pending_human_decisions": [],
+                "human_responses": [],
+                "messages": [],
+            }
+            graph.invoke(initial_state)
+
+        assert "ingest" in call_order
+        assert "analyze" in call_order
+        assert "decide" in call_order
+        assert "generate" not in call_order
 
 
 def _make_ingest_state(**overrides) -> dict:

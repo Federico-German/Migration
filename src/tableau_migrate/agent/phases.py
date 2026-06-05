@@ -14,6 +14,7 @@ import re
 import time
 from typing import Any
 
+from tableau_migrate.decisions.engine import DecisionEngine, DecisionItem
 from tableau_migrate.agent.baseline import build_deterministic_baseline
 from tableau_migrate.agent.descriptions import _enrich_descriptions
 from tableau_migrate.agent.llm import build_chat_model
@@ -442,6 +443,162 @@ def run_analyze_phase(state: dict[str, Any]) -> dict[str, Any]:
     return {
         "semantic_model": semantic_model,
         "reasoning_log": reasoning_log,
+    }
+
+
+def _build_decide_reason(field: dict[str, Any]) -> str:
+    """Build a human-readable audit-trail reason for a field decision.
+
+    Prefers the LLM-generated ``reasoning`` when present.  Falls back to
+    a deterministic description derived from source metadata.
+    """
+    llm_reasoning: str = field.get("reasoning") or ""
+    if llm_reasoning and llm_reasoning.strip().lower() not in {
+        "classified", "", "none",
+    }:
+        return llm_reasoning.strip()
+
+    formula: str | None = field.get("formula")
+    lookml_type: str = field.get("lookml_type", "dimension")
+    datatype: str = field.get("datatype", "")
+    primary_key: bool = field.get("primary_key", False)
+    measure_type: str | None = field.get("measure_type")
+
+    if formula:
+        if lookml_type == "unsupported":
+            return (
+                f"Formula contains an unsupported Tableau construct "
+                f"(e.g. LOD expression) that has no direct LookML equivalent: "
+                f"{formula}"
+            )
+        return (
+            f"Calculated field inferred as {lookml_type} from formula "
+            f"(role={field.get('datatype', 'unknown')}, "
+            f"formula: {formula})"
+        )
+
+    parts = [
+        f"role={field.get('lookml_type', 'unknown')} from source metadata"]
+    if datatype:
+        parts.append(f"datatype={datatype}")
+    if primary_key:
+        parts.append("detected as primary key by name heuristic")
+    if measure_type:
+        parts.append(f"measure_type={measure_type}")
+    if datatype in ("date", "datetime"):
+        parts.append("mapped to dimension_group with standard timeframes")
+    if datatype == "boolean":
+        parts.append("type: yesno inferred from boolean datatype")
+    return "; ".join(parts)
+
+
+def _build_decide_assumptions(field: dict[str, Any]) -> str:
+    """Build an explicit assumptions string for a field.
+
+    Returns an empty string when there are no meaningful assumptions.
+    """
+    formula: str | None = field.get("formula")
+    lookml_type: str = field.get("lookml_type", "dimension")
+    datatype: str = field.get("datatype", "")
+    measure_type: str | None = field.get("measure_type")
+    primary_key: bool = field.get("primary_key", False)
+
+    assumptions: list[str] = []
+
+    if formula and lookml_type == "measure":
+        if "/" in formula:
+            assumptions.append(
+                "Division-by-zero not guarded; downstream LookML "
+                "should add a NULLIF or CASE guard on the denominator"
+            )
+        if "DATEDIFF" in formula.upper():
+            assumptions.append(
+                "Date difference computed as absolute days; "
+                "NULL dates will produce NULL (not zero)"
+            )
+        if "SUM" not in formula.upper() and "AVG" not in formula.upper():
+            assumptions.append(
+                "No explicit aggregation in formula; LookML will wrap "
+                "in SUM by default — verify aggregation intent"
+            )
+
+    if primary_key:
+        assumptions.append(
+            "Chosen as primary key based on field name heuristic "
+            "(e.g. contains 'id'); confirm against actual grain"
+        )
+
+    if datatype == "boolean":
+        assumptions.append(
+            "Rendered as type: yesno; Tableau source uses string 'Yes'/'No' "
+            "which is coerced to boolean"
+        )
+
+    if datatype in ("date", "datetime"):
+        assumptions.append(
+            "Timeframes default to [date, week, month, quarter, year]; "
+            "adjust if dashboard drills require different granularity"
+        )
+
+    return "; ".join(assumptions)
+
+
+def run_decide_phase(state: dict[str, Any]) -> dict[str, Any]:
+    """Decide phase: run every classified field through DecisionEngine.
+
+    Iterates all views and fields in ``semantic_model``, creates a
+    ``DecisionItem`` per field, and calls ``DecisionEngine.process()``.
+
+    Each field's ``object_id`` is view-qualified (``view_name.field_name``)
+    to avoid ambiguity when multiple views share field names.
+
+    Returns:
+        Partial state update with ``decision_log``, ``unsupported_features``,
+        and ``warnings`` (under key ``"decide"``).
+    """
+    semantic_model: dict[str, Any] = state.get("semantic_model", {})
+    mode: str = state.get("mode", "auto")
+    confidence_threshold: float = state.get("config", {}).get(
+        "confidence_threshold", 0.8
+    )
+
+    engine = DecisionEngine(
+        mode=mode, confidence_threshold=confidence_threshold)
+
+    decision_log: list[dict] = []
+    unsupported_features: list[dict] = []
+    warnings: list[str] = []
+
+    for view in semantic_model.get("views", []):
+        view_name = view.get("name", "unknown")
+        for field in view.get("fields", []):
+            field_name = field.get("name", "unknown")
+            object_id = f"{view_name}.{field_name}"
+            item = DecisionItem(
+                object_id=object_id,
+                object_name=field.get("original_name", field_name),
+                object_type="field",
+                category=field.get("lookml_type", "dimension"),
+                confidence=field.get("confidence", 1.0),
+                reason=_build_decide_reason(field),
+            )
+            result = engine.process(item)
+
+            if result.decision_log_entry:
+                entry = dict(result.decision_log_entry)
+                entry["assumptions"] = _build_decide_assumptions(field)
+                decision_log.append(entry)
+            if result.unsupported_feature_entry:
+                unsupported_features.append(
+                    dict(result.unsupported_feature_entry)
+                )
+            if result.warning:
+                warnings.append(result.warning)
+
+    return {
+        "decision_log": decision_log,
+        "unsupported_features": unsupported_features,
+        "warnings": {"decide": warnings},
     }
 
 
