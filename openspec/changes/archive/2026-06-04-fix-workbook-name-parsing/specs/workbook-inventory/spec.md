@@ -1,0 +1,63 @@
+## MODIFIED Requirements
+
+### Requirement: Extract a normalized inventory of workbook contents
+
+The system SHALL extract an inventory of Tableau workbook contents that includes, where available: workbook name, dashboards, worksheets, data sources, connections, tables, joins and relationships, fields, calculated fields, parameters, filters, field usage by worksheet, and worksheet usage by dashboard.
+
+The workbook name SHALL be derived using the following priority:
+1. The `caption` attribute of the `<workbook>` XML element, if present.
+2. The filename stem (without extension) of the `.twb` file path carried by `TableauDocument.source_path`.
+
+The workbook name SHALL NOT be derived from the `source-build` attribute, which contains the Tableau application version string.
+
+#### Scenario: Dashboards are listed
+- **WHEN** a workbook containing one or more dashboards is processed
+- **THEN** every dashboard appears in the inventory with its name and a stable reference
+
+#### Scenario: Worksheets are listed
+- **WHEN** a workbook containing one or more worksheets is processed
+- **THEN** every worksheet appears in the inventory with its name and parent workbook reference
+
+#### Scenario: Data sources are listed
+- **WHEN** a workbook containing one or more data sources is processed
+- **THEN** every data source appears in the inventory with name, connection details (redaction not yet applied at this stage), referenced tables, and when available: `db_schema` and `table_name` extracted from `<relation type="table">` elements
+
+#### Scenario: Calculated field formulas and dependencies are extracted
+- **WHEN** the workbook contains calculated fields
+- **THEN** each calculated field's formula text and referenced source fields are recorded in the inventory
+
+#### Scenario: Field-to-worksheet usage is recorded
+- **WHEN** worksheets reference fields
+- **THEN** the inventory records, for every worksheet, the list of fields it uses
+
+#### Scenario: Worksheet-to-dashboard usage is recorded
+- **WHEN** dashboards reference worksheets
+- **THEN** the inventory records, for every dashboard, the list of worksheets it contains
+
+#### Scenario: Aggregation attribute is extracted
+- **WHEN** a `<column>` element has an `aggregation` attribute (e.g. `aggregation="Sum"`)
+- **THEN** the corresponding `FieldRef` or `CalculatedFieldInventory` record has `aggregation` set to that value
+
+#### Scenario: Missing aggregation attribute defaults to None
+- **WHEN** a `<column>` element has no `aggregation` attribute
+- **THEN** the corresponding record has `aggregation` set to `None`
+
+#### Scenario: Parameters are extracted from the Parameters datasource
+- **WHEN** the workbook contains a datasource with `<column>` elements that have a `param-domain-type` attribute
+- **THEN** each such column is extracted as a `ParameterInventory` (not as a `FieldRef` or `CalculatedFieldInventory`) and added to `DatasourceInventory.parameters`
+
+#### Scenario: Parameters do not appear in fields or calculated_fields lists
+- **WHEN** a `<column>` element has a `param-domain-type` attribute
+- **THEN** it does not appear in `DatasourceInventory.fields` or `DatasourceInventory.calculated_fields`
+
+#### Scenario: Workbook name derived from filename
+- **WHEN** a `.twb` file named `complex_superstore.twb` is processed and the `<workbook>` element has no `caption` attribute
+- **THEN** `workbook_name` in the inventory is `"complex_superstore"`
+
+#### Scenario: Workbook name derived from caption attribute
+- **WHEN** the `<workbook>` element has `caption="My Custom Name"`
+- **THEN** `workbook_name` in the inventory is `"My Custom Name"`
+
+#### Scenario: Workbook name never uses source-build
+- **WHEN** the `<workbook>` element has `source-build="2023.1.0"` and no `caption` attribute and the file is named `sales_report.twb`
+- **THEN** `workbook_name` is `"sales_report"`, not `"2023.1.0"`

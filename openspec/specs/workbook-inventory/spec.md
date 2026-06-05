@@ -1,8 +1,14 @@
-## ADDED Requirements
+## MODIFIED Requirements
 
 ### Requirement: Extract a normalized inventory of workbook contents
 
 The system SHALL extract an inventory of Tableau workbook contents that includes, where available: workbook name, dashboards, worksheets, data sources, connections, tables, joins and relationships, fields, calculated fields, parameters, filters, field usage by worksheet, and worksheet usage by dashboard.
+
+The workbook name SHALL be derived using the following priority:
+1. The `caption` attribute of the `<workbook>` XML element, if present.
+2. The filename stem (without extension) of the `.twb` file path carried by `TableauDocument.source_path`.
+
+The workbook name SHALL NOT be derived from the `source-build` attribute, which contains the Tableau application version string.
 
 #### Scenario: Dashboards are listed
 - **WHEN** a workbook containing one or more dashboards is processed
@@ -43,6 +49,18 @@ The system SHALL extract an inventory of Tableau workbook contents that includes
 #### Scenario: Parameters do not appear in fields or calculated_fields lists
 - **WHEN** a `<column>` element has a `param-domain-type` attribute
 - **THEN** it does not appear in `DatasourceInventory.fields` or `DatasourceInventory.calculated_fields`
+
+#### Scenario: Workbook name derived from filename
+- **WHEN** a `.twb` file named `complex_superstore.twb` is processed and the `<workbook>` element has no `caption` attribute
+- **THEN** `workbook_name` in the inventory is `"complex_superstore"`
+
+#### Scenario: Workbook name derived from caption attribute
+- **WHEN** the `<workbook>` element has `caption="My Custom Name"`
+- **THEN** `workbook_name` in the inventory is `"My Custom Name"`
+
+#### Scenario: Workbook name never uses source-build
+- **WHEN** the `<workbook>` element has `source-build="2023.1.0"` and no `caption` attribute and the file is named `sales_report.twb`
+- **THEN** `workbook_name` is `"sales_report"`, not `"2023.1.0"`
 
 ### Requirement: Tolerate missing optional metadata
 

@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import re
+from pathlib import Path
 from typing import List
 from xml.etree.ElementTree import Element
 
@@ -34,7 +35,7 @@ def extract_inventory(doc: TableauDocument) -> WorkbookInventory:
     worksheets = _extract_worksheets(root, warnings)
     dashboards = _extract_dashboards(root, worksheets, warnings)
 
-    workbook_name = root.get("source-build") or None
+    workbook_name = root.get("caption") or Path(doc.source_path).stem
 
     return WorkbookInventory(
         workbook_name=workbook_name,

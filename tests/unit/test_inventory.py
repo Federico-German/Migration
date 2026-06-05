@@ -4,6 +4,59 @@ import pytest
 
 
 # ---------------------------------------------------------------------------
+# Workbook name derivation (tasks 1.1–1.3)
+# ---------------------------------------------------------------------------
+
+@pytest.mark.unit
+def test_workbook_name_derived_from_filename_when_no_caption():
+    """1.1 workbook_name uses filename stem when <workbook> has no caption."""
+    from tableau_migrate.tableau_parser.parser import parse_xml
+    from tableau_migrate.inventory.extractor import extract_inventory
+
+    xml = b"""<?xml version='1.0' encoding='utf-8' ?>
+<workbook source-build='2023.1.0' version='21.2'>
+  <datasources />
+</workbook>"""
+    doc = parse_xml(xml, source_path="complex_superstore.twb")
+    inv = extract_inventory(doc)
+
+    assert inv.workbook_name == "complex_superstore"
+
+
+@pytest.mark.unit
+def test_workbook_name_derived_from_caption_when_present():
+    """1.2 workbook_name uses caption attribute when present."""
+    from tableau_migrate.tableau_parser.parser import parse_xml
+    from tableau_migrate.inventory.extractor import extract_inventory
+
+    xml = b"""<?xml version='1.0' encoding='utf-8' ?>
+<workbook caption='My Custom Name' source-build='2023.1.0' version='21.2'>
+  <datasources />
+</workbook>"""
+    doc = parse_xml(xml, source_path="some_file.twb")
+    inv = extract_inventory(doc)
+
+    assert inv.workbook_name == "My Custom Name"
+
+
+@pytest.mark.unit
+def test_workbook_name_never_uses_source_build():
+    """1.3 workbook_name is never the source-build version string."""
+    from tableau_migrate.tableau_parser.parser import parse_xml
+    from tableau_migrate.inventory.extractor import extract_inventory
+
+    xml = b"""<?xml version='1.0' encoding='utf-8' ?>
+<workbook source-build='2023.1.0' version='21.2'>
+  <datasources />
+</workbook>"""
+    doc = parse_xml(xml, source_path="sales_report.twb")
+    inv = extract_inventory(doc)
+
+    assert inv.workbook_name == "sales_report"
+    assert inv.workbook_name != "2023.1.0"
+
+
+# ---------------------------------------------------------------------------
 # 4.1  Dashboards, worksheets, and data sources appear in the inventory
 # ---------------------------------------------------------------------------
 
