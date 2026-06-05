@@ -206,8 +206,16 @@ def _extract_dashboards(
 
         worksheet_refs: List[WorksheetInventory] = []
         for zone_el in db_el.iter("zone"):
-            if zone_el.get("type") == "worksheet":
-                zone_name = zone_el.get("name") or ""
+            zone_name = zone_el.get("name") or ""
+            # Dual-format predicate:
+            #   Legacy (pre-2020): <zone type='worksheet' name='...' />
+            #   Modern (Tableau Desktop 2020+): worksheet zones have a name
+            #   matching a known worksheet and NO type-v2 attribute; all
+            #   non-worksheet zones (filters, text, titles, legends) carry type-v2.
+            is_legacy = zone_el.get("type") == "worksheet"
+            is_modern = zone_name in ws_by_name and zone_el.get(
+                "type-v2") is None
+            if is_legacy or is_modern:
                 if zone_name in ws_by_name:
                     if ws_by_name[zone_name] not in worksheet_refs:
                         worksheet_refs.append(ws_by_name[zone_name])

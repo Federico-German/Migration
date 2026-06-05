@@ -172,6 +172,80 @@ def test_worksheet_to_dashboard_usage_edges(simple_workbook_path):
     assert "Profit Overview" in contained_names
 
 
+@pytest.mark.unit
+def test_salesforce_dashboard_contains_all_worksheets(fixtures_dir):
+    """4.3c Salesforce fixture (modern zone format) — Open Pipeline dashboard lists all 7 worksheets."""
+    from tableau_migrate.ingestion.loader import load_workbook
+    from tableau_migrate.inventory.extractor import extract_inventory
+
+    path = fixtures_dir / "salesforce_open_pipeline.twbx"
+    doc = load_workbook(path)
+    inv = extract_inventory(doc)
+
+    dashboard_names = [d.name for d in inv.dashboards]
+    assert "Open Pipeline" in dashboard_names, f"Expected 'Open Pipeline' dashboard, got: {dashboard_names}"
+
+    open_pipeline = next(
+        d for d in inv.dashboards if d.name == "Open Pipeline")
+    contained_names = [w.name for w in open_pipeline.worksheets]
+
+    expected = [
+        "Avg Days per Opportunity",
+        "Breakdown by Stage",
+        "Manager",
+        "Open Opportunities by Stage",
+        "Top 10 Opportunities",
+        "Total Expected Amount",
+        "Total Opportunities Closing",
+    ]
+    for ws_name in expected:
+        assert ws_name in contained_names, (
+            f"Expected worksheet {ws_name!r} in 'Open Pipeline' dashboard, "
+            f"but only found: {contained_names}"
+        )
+
+
+@pytest.mark.unit
+def test_type_v2_filter_zones_excluded_from_dashboard_worksheets():
+    """4.3d Zones with type-v2 attribute (filters, text, titles) are NOT counted as worksheet refs."""
+    from tableau_migrate.tableau_parser.parser import parse_xml
+    from tableau_migrate.inventory.extractor import extract_inventory
+
+    xml = b"""<?xml version='1.0' encoding='utf-8' ?>
+<workbook source-build='2023.1.0' version='21.2'>
+  <worksheets>
+    <worksheet name='Breakdown by Stage' />
+    <worksheet name='Top 10 Opportunities' />
+  </worksheets>
+  <dashboards>
+    <dashboard name='Test Dashboard'>
+      <zones>
+        <zone name='Breakdown by Stage' />
+        <zone name='Breakdown by Stage' type-v2='filter' param='some-param' />
+        <zone type-v2='text' />
+        <zone type-v2='title' />
+        <zone name='Top 10 Opportunities' />
+      </zones>
+    </dashboard>
+  </dashboards>
+</workbook>"""
+    doc = parse_xml(xml, source_path="test.twb")
+    inv = extract_inventory(doc)
+
+    assert len(inv.dashboards) == 1
+    dashboard = inv.dashboards[0]
+    contained_names = [w.name for w in dashboard.worksheets]
+
+    assert "Breakdown by Stage" in contained_names, "Worksheet zone (no type-v2) must be included"
+    assert "Top 10 Opportunities" in contained_names, "Worksheet zone (no type-v2) must be included"
+    assert contained_names.count("Breakdown by Stage") == 1, (
+        "Filter zone with same name as worksheet must NOT create a duplicate"
+    )
+    assert len(contained_names) == 2, (
+        f"Only 2 unique worksheet zones expected, got {len(contained_names)}: {contained_names}"
+    )
+
+
 # ---------------------------------------------------------------------------
 # 4.4  Missing optional metadata produces structured warnings without failing
 # ---------------------------------------------------------------------------
