@@ -122,6 +122,145 @@ def _inject_hierarchy_lookml(content: str, hierarchies: list[dict]) -> str:
     return content
 
 
+def _resolve_parent_view_name(
+    view_name: str,
+    views: list[dict],
+    relationships: list[dict],
+) -> str | None:
+    """Deterministically resolve the parent view name for a derived table view.
+
+    Resolution order:
+    1. Scan relationships for an entry where ``right_view == view_name``;
+       return its ``left_view``.
+    2. Fallback: find the first non-derived-table view (``sql_table_name`` is
+       not None) whose ``source_datasource`` matches the target view's
+       ``source_datasource``; return its ``name``.
+    3. Return ``None`` if neither path produces a result.
+
+    Args:
+        view_name: Name of the derived-table view to resolve.
+        views: All views from the semantic model (list of dicts).
+        relationships: All relationships from the semantic model (list of dicts).
+
+    Returns:
+        Parent view name string, or ``None`` if unresolvable.
+    """
+    for rel in relationships:
+        if rel.get("right_view") == view_name:
+            return rel.get("left_view")
+
+    target_source = None
+    for view in views:
+        if view.get("name") == view_name:
+            target_source = view.get("source_datasource")
+            break
+
+    if target_source is not None:
+        for view in views:
+            if (
+                view.get("name") != view_name
+                and view.get("sql_table_name") is not None
+                and view.get("source_datasource") == target_source
+            ):
+                return view.get("name")
+
+    return None
+
+
+def _fix_derived_table_source(content: str, parent_view_name: str) -> str:
+    """Replace any ``${<wrong>.SQL_TABLE_NAME}`` references with the correct parent.
+
+    Uses a regex substitution so that all occurrences are patched, regardless
+    of the wrong name the LLM wrote.  Is a no-op when no ``SQL_TABLE_NAME``
+    reference is present.
+
+    Args:
+        content: LookML view content string written by the LLM.
+        parent_view_name: The correct parent view name to substitute in.
+
+    Returns:
+        Updated LookML string.
+    """
+    return re.sub(
+        r"\$\{[^}]+\.SQL_TABLE_NAME\}",
+        f"${{{parent_view_name}.SQL_TABLE_NAME}}",
+        content,
+    )
+
+
+_AGG_FIELD_RE = re.compile(
+    r"^(SUM|AVG|COUNT|MIN|MAX|COUNT_DISTINCT)\(\$\{TABLE\}\.([^)]+)\)$",
+    re.IGNORECASE,
+)
+
+
+def _resolve_derived_table_sql_columns(
+    view: dict,
+) -> dict[str, tuple[str, str]]:
+    """Extract aggregate column mappings from a derived-table view's fields.
+
+    Scans fields whose ``sql`` matches ``AGG(${TABLE}.column)``.  Returns
+    a dict mapping field name → ``(AGG_UPPER, raw_column)`` for each match.
+
+    Args:
+        view: A view dict from the semantic model.
+
+    Returns:
+        Mapping of ``{ field_name: (agg_func, raw_column) }``.
+        Empty dict when no aggregate fields are found.
+    """
+    result: dict[str, tuple[str, str]] = {}
+    for field in view.get("fields", []):
+        sql = field.get("sql")
+        if not sql:
+            continue
+        m = _AGG_FIELD_RE.match(sql.strip())
+        if m:
+            agg_func = m.group(1).upper()
+            raw_col = m.group(2)
+            result[field["name"]] = (agg_func, raw_col)
+    return result
+
+
+def _fix_derived_table_sql_body(
+    content: str,
+    column_map: dict[str, tuple[str, str]],
+) -> str:
+    """Replace ``AGG(alias)`` with ``AGG(raw_col) AS alias`` in derived-table SQL.
+
+    When the LLM writes ``SUM(total_sales) AS total_sales`` it is aggregating
+    the alias instead of the raw source column.  This function deterministically
+    patches each such occurrence using the ``column_map`` produced by
+    ``_resolve_derived_table_sql_columns``.
+
+    Already-correct expressions (``SUM(sales) AS total_sales``) are left
+    unchanged because the pattern only matches when the column argument equals
+    the alias name.
+
+    Args:
+        content: LookML view content string written by the LLM.
+        column_map: Mapping of ``{ alias: (AGG_UPPER, raw_column) }``.
+
+    Returns:
+        Updated LookML string.
+    """
+    if not column_map:
+        return content
+
+    for alias, (agg, raw_col) in column_map.items():
+        if raw_col == alias:
+            continue
+        pattern = re.compile(
+            r"(?<!\w)" + re.escape(agg) + r"\s*\(\s*"
+            + re.escape(alias) + r"\s*\)",
+            re.IGNORECASE,
+        )
+        replacement = f"{agg}({raw_col}) AS {alias}"
+        content = pattern.sub(replacement, content)
+
+    return content
+
+
 def render_model_content(
     view_names: list[str],
     relationships: list[dict],
@@ -625,6 +764,7 @@ def run_generate_phase(state: dict[str, Any]) -> dict[str, Any]:
     refinement_feedback: str = state.get("refinement_feedback", "")
 
     views: list[dict] = semantic_model.get("views", [])
+    relationships: list[dict] = semantic_model.get("relationships", [])
     system_prompt = get_system_prompt("generate")
     artifacts: dict[str, str] = {}
     reasoning_log: list[dict] = []
@@ -641,6 +781,21 @@ def run_generate_phase(state: dict[str, Any]) -> dict[str, Any]:
                 f"\n\nRefinement feedback from validator:\n{refinement_feedback}"
             )
 
+        is_derived_table = view.get("sql_table_name") is None
+        parent_view_name: str | None = None
+        parent_hint_section = ""
+        if is_derived_table:
+            parent_view_name = _resolve_parent_view_name(
+                view_name, views, relationships
+            )
+            if parent_view_name:
+                parent_hint_section = (
+                    f"\n\nIMPORTANT: This is a derived table view. "
+                    f"The parent view name is '{parent_view_name}'. "
+                    f"Use FROM ${{{parent_view_name}.SQL_TABLE_NAME}} "
+                    f"in the derived_table SQL block."
+                )
+
         user_msg = (
             f"Generate a LookML view file for view '{view_name}'.\n\n"
             f"REQUIRED ACTION: Call write_lookml_file with:\n"
@@ -649,6 +804,7 @@ def run_generate_phase(state: dict[str, Any]) -> dict[str, Any]:
             f"Semantic model for this view:\n"
             + json.dumps(view, indent=2, default=str)
             + feedback_section
+            + parent_hint_section
         )
 
         react_result = _run_react_loop(
@@ -671,6 +827,26 @@ def run_generate_phase(state: dict[str, Any]) -> dict[str, Any]:
                 artifacts[output_path] = patched
                 write_lookml_file(output_path, patched)
 
+        # Deterministically fix derived-table FROM ${...}.SQL_TABLE_NAME
+        if is_derived_table and parent_view_name and output_path in artifacts:
+            patched = _fix_derived_table_source(
+                artifacts[output_path], parent_view_name
+            )
+            if patched != artifacts[output_path]:
+                artifacts[output_path] = patched
+                write_lookml_file(output_path, patched)
+
+        # Deterministically fix AGG(alias) → AGG(raw_col) AS alias
+        if is_derived_table and output_path in artifacts:
+            column_map = _resolve_derived_table_sql_columns(view)
+            if column_map:
+                patched = _fix_derived_table_sql_body(
+                    artifacts[output_path], column_map
+                )
+                if patched != artifacts[output_path]:
+                    artifacts[output_path] = patched
+                    write_lookml_file(output_path, patched)
+
         record = create_reasoning_record(
             phase="generate",
             decision=f"LookML generation for view '{view_name}'",
@@ -685,7 +861,6 @@ def run_generate_phase(state: dict[str, Any]) -> dict[str, Any]:
         reasoning_log.append(dict(record))
 
     view_names = [v.get("name", "unknown") for v in views]
-    relationships = semantic_model.get("relationships", [])
     connection_name = state.get("raw_inventory", {}).get(
         "workbook_name", "migrated"
     )
