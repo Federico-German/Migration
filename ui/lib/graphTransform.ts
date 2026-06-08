@@ -13,7 +13,7 @@ export interface GraphNode {
 }
 
 export interface GraphEdge {
-  id: string;
+  id?: string;
   source: string;
   target: string;
   type: string;
@@ -72,7 +72,7 @@ export function transformGraph(
   });
 
   const edges: Edge[] = graph.edges.map((e) => ({
-    id: e.id,
+    id: e.id ?? `${e.source}__${e.type}__${e.target}`,
     source: e.source,
     target: e.target,
     data: { edgeType: e.type },
@@ -80,8 +80,8 @@ export function transformGraph(
       e.type === "datasource_contains_field"
         ? { strokeDasharray: "0" }
         : e.type.includes("depends")
-        ? { strokeDasharray: "4 2" }
-        : { strokeDasharray: "2 2" },
+          ? { strokeDasharray: "4 2" }
+          : { strokeDasharray: "2 2" },
   }));
 
   return { nodes, edges };

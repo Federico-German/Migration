@@ -27,7 +27,7 @@ export function SemanticGraph({ runId }: SemanticGraphProps) {
     useGraphData(runId);
 
   const [nodes, setNodes, onNodesChange] = useNodesState<Node>([]);
-  const [edges, , onEdgesChange] = useEdgesState<Edge>([]);
+  const [edges, setEdges, onEdgesChange] = useEdgesState<Edge>([]);
 
   const [hiddenTypes, setHiddenTypes] = useState<Set<string>>(new Set());
   const [edgeFilter, setEdgeFilter] = useState("all");
@@ -40,6 +40,12 @@ export function SemanticGraph({ runId }: SemanticGraphProps) {
       setNodes(initialNodes);
     }
   }, [initialNodes, setNodes]);
+
+  useEffect(() => {
+    if (initialEdges.length > 0) {
+      setEdges(initialEdges);
+    }
+  }, [initialEdges, setEdges]);
 
   const toggleType = useCallback((type: string) => {
     setHiddenTypes((prev) => {
@@ -75,7 +81,7 @@ export function SemanticGraph({ runId }: SemanticGraphProps) {
       .map((n) => n.id)
   );
 
-  const visibleEdges = initialEdges.filter((e) => {
+  const visibleEdges = edges.filter((e) => {
     if (hiddenIds.has(e.source) || hiddenIds.has(e.target)) return false;
     if (edgeFilter === "all") return true;
     const et = (e.data?.edgeType as string) ?? "";
