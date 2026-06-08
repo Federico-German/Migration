@@ -1,5 +1,5 @@
 "use client";
-import { useState } from "react";
+import React, { useState } from "react";
 
 interface TableauField {
   name: string;
@@ -81,9 +81,8 @@ export function MigrationDiff({ model, lookml }: MigrationDiffProps) {
                 {(currentView?.fields ?? []).map((f) => (
                   <tr
                     key={f.name}
-                    className={`border-b hover:bg-accent/40 cursor-default ${
-                      hoveredField === f.name ? "bg-yellow-100" : ""
-                    }`}
+                    className={`border-b hover:bg-accent/40 cursor-default ${hoveredField === f.name ? "bg-yellow-100" : ""
+                      }`}
                     onMouseEnter={() => setHoveredField(f.name)}
                     onMouseLeave={() => setHoveredField(null)}
                   >
@@ -109,10 +108,10 @@ export function MigrationDiff({ model, lookml }: MigrationDiffProps) {
                 if (i === 0) return part;
                 const [hl, rest] = part.split("__HIGHLIGHT_END__");
                 return (
-                  <>
-                    <mark key={i} className="bg-yellow-300 text-black">{hl}</mark>
+                  <React.Fragment key={i}>
+                    <mark className="bg-yellow-300 text-black">{hl}</mark>
                     {rest}
-                  </>
+                  </React.Fragment>
                 );
               })}
             </pre>

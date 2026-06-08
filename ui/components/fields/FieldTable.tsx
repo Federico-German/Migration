@@ -99,8 +99,8 @@ export function FieldTable({ fields, runId, onFieldUpdated }: FieldTableProps) {
             </tr>
           </thead>
           <tbody>
-            {sorted.map((f) => (
-              <React.Fragment key={f.name}>
+            {sorted.map((f, idx) => (
+              <React.Fragment key={`${idx}__${f.name}`}>
                 <tr
                   className="border-b hover:bg-muted/30 cursor-pointer"
                   onClick={() =>
@@ -128,7 +128,7 @@ export function FieldTable({ fields, runId, onFieldUpdated }: FieldTableProps) {
                     )}
                   </td>
                 </tr>
-                {expandedRow === f.name && (
+                {expandedRow === f.name && idx !== undefined && (
                   <tr>
                     <td colSpan={7} className="px-3 py-2 bg-muted/20">
                       <FieldEditor
