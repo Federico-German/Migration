@@ -2,13 +2,42 @@ schema: spec-driven
 
 context: |
   Project: tableau-migrate — a POC tool for migrating Tableau workbooks (.twb/.twbx) to LookML.
-  Language: Python 3.12
-  Stack: LangGraph (StateGraph with 4 phase nodes: ingest → analyze → generate → validate),
-         langchain-openai, langchain-mcp-adapters, Pydantic v2, NetworkX, Typer CLI, PyYAML
-  Layout: src/tableau_migrate/ (agent, calculations, classification, decisions, ingestion,
-          inventory, knowledge, llm, lookml, reporting, semantic, tableau_parser, validation)
-  Tests: tests/unit/ and tests/integration/ using pytest with markers (unit, integration, llm)
-  Methodology: strict TDD (Red → Green → Refactor). Tests are written before implementation.
+  Language: Python 3.12 (backend), TypeScript / Node.js (frontend)
+
+  Backend stack:
+    - LangGraph (StateGraph with phase nodes: ingest → analyze → generate → validate)
+    - langchain-openai, langchain-mcp-adapters, Pydantic v2, NetworkX, Typer CLI, PyYAML
+    - FastAPI + uvicorn: REST API + WebSocket streaming server
+      - POST/GET /api/migrations — upload .twb/.twbx, list runs
+      - GET /api/migrations/{id}/{graph,model,lookml,reports,reasoning} — artifact retrieval
+      - PUT /api/migrations/{id}/fields/{name} — in-place field edit
+      - POST /api/migrations/{id}/decisions — human decision submission
+      - WS /ws/migrate/{id} — tails events.jsonl for live progress streaming
+    - CLI: tableau-migrate serve --output-dir --port --open (uvicorn + create_app)
+    - Pipeline writes events.jsonl per run; WS tails it (250 ms poll)
+    - Run status tracked via marker files: .running, .complete, .failed, .paused
+
+  Frontend stack (ui/):
+    - Next.js 16 (App Router, TypeScript, TailwindCSS)
+    - shadcn/ui components, lucide-react icons
+    - @xyflow/react (React Flow) for semantic graph visualisation
+    - react-markdown + remark-gfm for report rendering
+    - Pages: / (dashboard), /migrate/[id] (live monitor), /explore/[id] (tabbed explorer),
+             /explore/[id]/graph, /explore/[id]/diff
+    - Hooks: useMigration, useMigrationStream (WebSocket with exponential-backoff reconnect)
+    - Dev proxy: next.config.ts rewrites /api/** and /ws/** → http://localhost:8000
+    - NEXT_PUBLIC_API_HOST env var controls WS host (default: window.location.host)
+
+  Layout:
+    - src/tableau_migrate/ (agent, api, calculations, classification, decisions, ingestion,
+      inventory, knowledge, llm, lookml, reporting, semantic, tableau_parser, validation)
+    - ui/ (app, components, hooks, lib, public)
+    - tests/unit/ and tests/integration/ using pytest with markers (unit, integration, llm)
+    - output directory structure: {run_id}/input/, events.jsonl, .running/.complete/.failed,
+      semantic_graph.json, normalized_semantic_model.json, lookml/, reports/, reasoning_log.json
+
+  Methodology: strict TDD (Red → Green → Refactor). Tests written before implementation.
+
   Key patterns:
     - LLM drives naming, classification, relationship inference, LookML generation
     - Deterministic: XML parsing, file I/O, validation checks
@@ -16,6 +45,9 @@ context: |
     - Closure-based tool scoping (no globals)
     - Human-in-the-loop via LangGraph interrupt_before (assisted mode)
     - Reasoning records with confidence scores, alternatives considered
+    - _normalize_relationship() coerces LLM alias keys and list-typed join_field to str
+    - WS streaming: background task writes events.jsonl; WS endpoint tails it (no second pipeline)
+
   Domain: Tableau BI semantic layer (datasources, fields, calculations, parameters)
           mapped to Looker/LookML constructs (views, dimensions, measures, explores)
 
