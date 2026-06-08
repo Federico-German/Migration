@@ -10,6 +10,19 @@ from fastapi import APIRouter, HTTPException, Request
 router = APIRouter()
 
 
+def _normalize_reasoning_record(entry: dict) -> dict:
+    """Normalize a reasoning log entry for the UI's ReasoningRecord shape."""
+    chain = entry.get("reasoning_chain", [])
+    if isinstance(chain, list):
+        chain = "\n".join(chain)
+    return {
+        **entry,
+        "reasoning_chain": chain,
+        "field": entry.get("decision") or entry.get("phase"),
+        "view": entry.get("phase"),
+    }
+
+
 def _run_dir(request: Request, run_id: str) -> Path:
     p = Path(request.app.state.output_root) / run_id
     if not p.exists():
@@ -40,13 +53,17 @@ def get_model(run_id: str, request: Request) -> Any:
 @router.get("/migrations/{run_id}/lookml")
 def get_lookml(run_id: str, request: Request) -> dict[str, str]:
     run = _run_dir(request, run_id)
-    lookml_root = run / "lookml"
-    if not lookml_root.exists():
-        raise HTTPException(status_code=404, detail="LookML not found")
     result: dict[str, str] = {}
-    for f in lookml_root.rglob("*.lkml"):
-        rel = str(f.relative_to(run))
-        result[rel] = f.read_text()
+    # Scan lookml/ subdirectory if it exists
+    lookml_root = run / "lookml"
+    if lookml_root.exists():
+        for f in lookml_root.rglob("*.lkml"):
+            result[str(f.relative_to(run))] = f.read_text()
+    # Also scan run root directly (generate phase writes here)
+    for f in run.glob("*.lkml"):
+        result[f.name] = f.read_text()
+    if not result:
+        raise HTTPException(status_code=404, detail="LookML not found")
     return result
 
 
@@ -67,6 +84,26 @@ def get_reports(run_id: str, request: Request) -> dict[str, str]:
 def get_reasoning(run_id: str, request: Request) -> Any:
     run = _run_dir(request, run_id)
     reasoning_file = run / "reasoning_log.json"
-    if not reasoning_file.exists():
+    if reasoning_file.exists():
+        raw = json.loads(reasoning_file.read_text())
+        if isinstance(raw, list):
+            return [_normalize_reasoning_record(r) for r in raw]
+        return raw
+    # Fall back: extract reasoning records from events.jsonl
+    events_file = run / "events.jsonl"
+    if not events_file.exists():
         raise HTTPException(status_code=404, detail="Reasoning log not found")
-    return json.loads(reasoning_file.read_text())
+    records: list[Any] = []
+    with events_file.open() as fh:
+        for line in fh:
+            try:
+                evt = json.loads(line)
+            except json.JSONDecodeError:
+                continue
+            if evt.get("type") == "node":
+                data = evt.get("data") or {}
+                for entry in data.get("reasoning_log", []):
+                    records.append(_normalize_reasoning_record(entry))
+    if not records:
+        raise HTTPException(status_code=404, detail="Reasoning log not found")
+    return records

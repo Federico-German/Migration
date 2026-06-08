@@ -56,6 +56,8 @@ class MigrationRunResult(BaseModel):
     semantic_graph_json: str = ""
     inventory_json: str = ""
     normalized_model_json: str = ""
+    reasoning_log_json: str = ""
+    lkml_artifacts: Dict[str, str] = {}
     llm_audit_records: Optional[List[LLMAuditRecord]] = None
 
     model_config = {"arbitrary_types_allowed": True}
@@ -197,6 +199,12 @@ def write_run_artifacts(result: MigrationRunResult) -> None:
         out / "normalized_semantic_model.json",
         result.normalized_model_json,
     )
+    if result.reasoning_log_json:
+        _write(out / "reasoning_log.json", result.reasoning_log_json)
+
+    # LookML artifacts (generate phase output)
+    for filename, content in result.lkml_artifacts.items():
+        _write(out / "lookml" / filename, content)
 
     # LLM audit log (only when LLM was used)
     if result.llm_audit_records is not None:

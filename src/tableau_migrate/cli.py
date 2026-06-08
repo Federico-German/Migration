@@ -47,6 +47,23 @@ def _load_config(config_path: Optional[Path]) -> dict:
         return yaml.safe_load(f) or {}
 
 
+def _extract_lkml_artifacts(
+    generated_artifacts: dict[str, Any],
+    output_dir: Path,
+) -> dict[str, str]:
+    """Convert generated_artifacts (abs-path keys) to filename→content."""
+    result: dict[str, str] = {}
+    for abs_path, content in generated_artifacts.items():
+        p = Path(abs_path)
+        if p.suffix == ".lkml" and isinstance(content, str):
+            try:
+                rel = p.relative_to(output_dir)
+                result[str(rel)] = content
+            except ValueError:
+                result[p.name] = content
+    return result
+
+
 def build_result(
     final_state: dict[str, Any],
     output_dir: Path,
@@ -104,6 +121,13 @@ def build_result(
         ),
         semantic_graph_json=(
             final_state.get("semantic_graph_json") or ""
+        ),
+        reasoning_log_json=json.dumps(
+            final_state.get("reasoning_log") or [], indent=2
+        ),
+        lkml_artifacts=_extract_lkml_artifacts(
+            final_state.get("generated_artifacts") or {},
+            output_dir,
         ),
     )
 
