@@ -25,6 +25,56 @@ from tableau_migrate.knowledge.search import search_lookml_docs, search_tableau_
 _Mode = str
 
 
+_FIELD_DEFAULTS: dict[str, Any] = {
+    "original_name": "",
+    "lookml_type": "dimension",
+    "datatype": "string",
+    "sql": None,
+    "label": "",
+    "description": None,
+    "migration_risk": "high",
+    "confidence": 0.0,
+    "reasoning": "New view created by LLM for LOD expression.",
+    "needs_human_review": True,
+    "formula": None,
+    "primary_key": False,
+    "hidden": False,
+    "value_format_name": None,
+    "timeframes": None,
+    "measure_type": None,
+    "is_parameter": False,
+    "param_type": None,
+    "param_default": None,
+    "param_allowed_values": None,
+}
+
+
+def _backfill_field_defaults(field: dict) -> dict:
+    """Return a copy of *field* with all required FieldSchema keys present.
+
+    Values the LLM already supplied are preserved; only missing keys are set
+    to sensible defaults.  ``original_name`` and ``label`` default to the
+    field's own ``name`` when absent.
+    """
+    out = dict(_FIELD_DEFAULTS)
+    out.update(field)
+    if not out["original_name"]:
+        out["original_name"] = out["name"]
+    if not out["label"]:
+        out["label"] = out["name"].replace("_", " ").title()
+    return out
+
+
+def _backfill_new_view(view: dict, parent_ds_name: str) -> dict:
+    """Return a copy of *view* with required ViewSchema keys and backfilled fields."""
+    out = dict(view)
+    out.setdefault("source_datasource", parent_ds_name)
+    out.setdefault("hierarchies", [])
+    out["fields"] = [_backfill_field_defaults(
+        f) for f in out.get("fields", [])]
+    return out
+
+
 def _normalize_relationship(rel: dict) -> dict:
     """Normalize LLM-generated relationship dicts to match RelationshipSchema.
 
@@ -157,10 +207,14 @@ def _merge_semantic_model(existing: dict, incoming: dict) -> dict:
         merged_view["fields"] = merged_fields
         merged_views.append(merged_view)
 
-    # Views added by LLM that weren't in the baseline
+    # Views added by LLM that weren't in the baseline — backfill required schema fields
+    parent_ds_name = next(
+        (v.get("source_datasource", "") for v in existing.get("views", [])),
+        "",
+    )
     for vname, v in incoming_views.items():
         if vname not in matched_incoming:
-            merged_views.append(v)
+            merged_views.append(_backfill_new_view(v, parent_ds_name))
 
     merged["views"] = merged_views
 

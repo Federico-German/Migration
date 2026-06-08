@@ -46,6 +46,11 @@ def _is_lod(formula: str) -> bool:
     return bool(_LOD_PATTERN.search(formula))
 
 
+def _is_nested_lod(formula: str) -> bool:
+    """Return True if the formula contains two or more LOD expressions."""
+    return len(_LOD_PATTERN.findall(formula)) >= 2
+
+
 def _is_ambiguous(formula: str) -> bool:
     return bool(_AMBIGUOUS_PATTERN.search(formula))
 
@@ -86,11 +91,21 @@ def classify_field(
                 ),
                 human_review_recommended=True,
             )
-        # Unsupported: LOD expressions
+        # LOD expressions: nested stay unsupported; simple → lod_expression
         if _is_lod(formula):
+            if _is_nested_lod(formula):
+                return ClassificationResult(
+                    category="unsupported",
+                    confidence=1.0,
+                    reason=(
+                        f"Formula contains a nested LOD expression: "
+                        f"{formula!r}"
+                    ),
+                    human_review_recommended=True,
+                )
             return ClassificationResult(
-                category="unsupported",
-                confidence=1.0,
+                category="lod_expression",
+                confidence=0.0,
                 reason=(
                     f"Formula contains a LOD expression (FIXED/INCLUDE/EXCLUDE): "
                     f"{formula!r}"

@@ -145,18 +145,27 @@ over raw rows. LookML has no equivalent construct.
 
 ### LOD (Level of Detail) Expressions
 
-All LOD variants are unsupported:
+LOD support depends on the variant and whether the LLM agent path is enabled:
 
-| Variant | Example |
-|---|---|
-| `FIXED` | `{FIXED [Region] : SUM([Sales])}` |
-| `INCLUDE` | `{INCLUDE [Customer] : SUM([Profit])}` |
-| `EXCLUDE` | `{EXCLUDE [Category] : AVG([Discount])}` |
+| Variant | Deterministic path | LLM agent path (`--mode auto`) |
+|---|---|---|
+| `FIXED` | `needs_human_review` (no output) | **LLM-assisted** — generates a derived table view + explore join |
+| `INCLUDE` | `needs_human_review` (no output) | **Best-effort LLM-assisted** — human review recommended |
+| `EXCLUDE` | `needs_human_review` (no output) | **Best-effort LLM-assisted** — human review recommended |
+| Nested LOD | `unsupported` (no output) | `unsupported` — not attempted |
 
-**Reason:** LOD expressions require query rewriting that cannot be safely
-automated. The equivalent in LookML typically requires a separate derived
-table or a `measure_filter` — a design decision that must be made by a
-human engineer.
+**LLM agent path (FIXED LOD):** The analyze phase parses the LOD formula, creates
+a new `ViewSchema` for a derived table (e.g. `orders_customer_total_sales`), adds
+a `RelationshipSchema` for the explore join, and reclassifies the original field
+as a dimension referencing the derived table. The generate phase emits the
+`derived_table: { sql: ... ;; }` block and the explore join definition.
+
+**INCLUDE/EXCLUDE LODs:** The LLM makes a best-effort translation. These variants
+are view-granularity-dependent and the result should always be reviewed by a human
+engineer. The `needs_human_review` flag remains set after LLM enrichment.
+
+**Nested LODs** (`{FIXED [A] : AVG({FIXED [B] : SUM([C])})}`): Remain
+`unsupported` in all modes. No LookML is emitted.
 
 ---
 

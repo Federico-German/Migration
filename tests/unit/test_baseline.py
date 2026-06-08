@@ -565,6 +565,115 @@ class TestBaselineHierarchyPassthrough:
         assert model.views[0].hierarchies[0].name == "location"
 
 
+# ---------------------------------------------------------------------------
+# Task 3.1 + 8.2: lod_expression → derived_table in baseline
+# ---------------------------------------------------------------------------
+
+
+class TestBaselineLodExpression:
+    """Task 3.1: lod_expression fields map to derived_table with needs_human_review."""
+
+    def test_lod_expression_in_category_map(self):
+        from tableau_migrate.agent.baseline import CATEGORY_TO_LOOKML_MAP
+        assert "lod_expression" in CATEGORY_TO_LOOKML_MAP
+
+    def test_lod_expression_maps_to_derived_table(self):
+        from tableau_migrate.agent.baseline import CATEGORY_TO_LOOKML_MAP
+        assert CATEGORY_TO_LOOKML_MAP["lod_expression"]["lookml_type"] == "derived_table"
+
+    def test_lod_expression_has_needs_human_review_true(self):
+        from tableau_migrate.agent.baseline import CATEGORY_TO_LOOKML_MAP
+        assert CATEGORY_TO_LOOKML_MAP["lod_expression"]["needs_human_review"] is True
+
+    def test_map_category_to_lookml_lod_expression(self):
+        from tableau_migrate.agent.baseline import map_category_to_lookml
+        result = map_category_to_lookml("lod_expression")
+        assert result["lookml_type"] == "derived_table"
+        assert result["needs_human_review"] is True
+
+    def test_baseline_lod_field_has_derived_table_type(self):
+        from tableau_migrate.agent.baseline import build_deterministic_baseline
+        from tableau_migrate.semantic.models import NormalizedDatasource, NormalizedField
+
+        field = NormalizedField(
+            id="f_lod",
+            name="customer_total_sales",
+            label="Customer Total Sales",
+            datatype="real",
+            role="measure",
+            formula="{FIXED [Customer ID] : SUM([Sales])}",
+        )
+        ds = NormalizedDatasource(
+            id="ds_lod", name="lod_ds", label="LOD DS",
+            table_name="lod_ds", fields=[field],
+        )
+        result = build_deterministic_baseline(ds)
+        f = result["views"][0]["fields"][0]
+        assert f["lookml_type"] == "derived_table"
+
+    def test_baseline_lod_field_has_needs_human_review(self):
+        from tableau_migrate.agent.baseline import build_deterministic_baseline
+        from tableau_migrate.semantic.models import NormalizedDatasource, NormalizedField
+
+        field = NormalizedField(
+            id="f_lod",
+            name="customer_total_sales",
+            label="Customer Total Sales",
+            datatype="real",
+            role="measure",
+            formula="{FIXED [Customer ID] : SUM([Sales])}",
+        )
+        ds = NormalizedDatasource(
+            id="ds_lod", name="lod_ds", label="LOD DS",
+            table_name="lod_ds", fields=[field],
+        )
+        result = build_deterministic_baseline(ds)
+        f = result["views"][0]["fields"][0]
+        assert f["needs_human_review"] is True
+
+    def test_baseline_lod_field_preserves_formula(self):
+        from tableau_migrate.agent.baseline import build_deterministic_baseline
+        from tableau_migrate.semantic.models import NormalizedDatasource, NormalizedField
+
+        formula = "{FIXED [Customer ID] : SUM([Sales])}"
+        field = NormalizedField(
+            id="f_lod",
+            name="customer_total_sales",
+            label="Customer Total Sales",
+            datatype="real",
+            role="measure",
+            formula=formula,
+        )
+        ds = NormalizedDatasource(
+            id="ds_lod", name="lod_ds", label="LOD DS",
+            table_name="lod_ds", fields=[field],
+        )
+        result = build_deterministic_baseline(ds)
+        f = result["views"][0]["fields"][0]
+        assert f["formula"] == formula
+
+    def test_baseline_lod_validates_as_enriched_model(self):
+        from tableau_migrate.agent.baseline import build_deterministic_baseline
+        from tableau_migrate.agent.schemas import EnrichedSemanticModel
+        from tableau_migrate.semantic.models import NormalizedDatasource, NormalizedField
+
+        field = NormalizedField(
+            id="f_lod",
+            name="customer_total_sales",
+            label="Customer Total Sales",
+            datatype="real",
+            role="measure",
+            formula="{FIXED [Customer ID] : SUM([Sales])}",
+        )
+        ds = NormalizedDatasource(
+            id="ds_lod", name="lod_ds", label="LOD DS",
+            table_name="lod_ds", fields=[field],
+        )
+        result = build_deterministic_baseline(ds)
+        model = EnrichedSemanticModel(**result)
+        assert len(model.views[0].fields) == 1
+
+
 class TestBaselineNoLlmCalls:
     """Task 1.5: zero LLM calls assertion."""
 

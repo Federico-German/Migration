@@ -1,0 +1,47 @@
+<?xml version='1.0' encoding='utf-8' ?>
+<workbook source-build='2023.1.0' source-platform='mac' version='21.2'>
+  <datasources>
+    <datasource caption='LOD Test Data' name='lod_test' inline='true'>
+      <connection class='textscan' dbname='/data/lod_test.csv' server='' />
+      <aliases enabled='yes' />
+      <column datatype='string' name='[Customer ID]' role='dimension' type='nominal' caption='Customer ID' />
+      <column datatype='string' name='[Order ID]' role='dimension' type='nominal' caption='Order ID' />
+      <column datatype='string' name='[Category]' role='dimension' type='nominal' caption='Category' />
+      <column datatype='string' name='[Product]' role='dimension' type='nominal' caption='Product' />
+      <column datatype='string' name='[Region]' role='dimension' type='nominal' caption='Region' />
+      <column datatype='real' name='[Sales]' role='measure' type='quantitative' caption='Sales' />
+      <column datatype='real' name='[Discount]' role='measure' type='quantitative' caption='Discount' />
+      <column caption='Customer Total Sales' datatype='real' name='[Customer Total Sales]' role='measure' type='quantitative'>
+        <calculation class='tableau' formula='{FIXED [Customer ID] : SUM([Sales])}' />
+      </column>
+      <column caption='Order Total Sales' datatype='real' name='[Order Total Sales]' role='measure' type='quantitative'>
+        <calculation class='tableau' formula='{INCLUDE [Order ID] : SUM([Sales])}' />
+      </column>
+      <column caption='Category Avg Discount' datatype='real' name='[Category Avg Discount]' role='measure' type='quantitative'>
+        <calculation class='tableau' formula='{EXCLUDE [Category] : AVG([Discount])}' />
+      </column>
+      <column caption='Nested LOD' datatype='real' name='[Nested LOD]' role='measure' type='quantitative'>
+        <calculation class='tableau' formula='{FIXED [Category] : AVG({FIXED [Product] : SUM([Sales])})}' />
+      </column>
+      <column caption='Sales Ratio to Region' datatype='real' name='[Sales Ratio to Region]' role='measure' type='quantitative'>
+        <calculation class='tableau' formula='SUM([Sales]) / {FIXED [Region] : SUM([Sales])}' />
+      </column>
+    </datasource>
+  </datasources>
+  <worksheets>
+    <worksheet name='LOD Overview'>
+      <table>
+        <view>
+          <datasources>
+            <datasource caption='LOD Test Data' name='lod_test' />
+          </datasources>
+          <datasource-dependencies datasource='lod_test'>
+            <column datatype='string' name='[Customer ID]' role='dimension' type='nominal' />
+            <column datatype='real' name='[Customer Total Sales]' role='measure' type='quantitative' />
+          </datasource-dependencies>
+        </view>
+        <style />
+      </table>
+    </worksheet>
+  </worksheets>
+</workbook>

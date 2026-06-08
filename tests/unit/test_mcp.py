@@ -1,4 +1,5 @@
 """Tests for Tableau MCP integration (Task 13)."""
+import pytest
 from tableau_migrate.agent.mcp import (
     build_tool_set,
     detect_mode,
@@ -68,7 +69,8 @@ class TestMissingCredentials:
     """Missing MCP credentials fall back to offline mode."""
 
     def test_none_credentials_means_offline(self):
-        mode = detect_mode(input_path="/path/to/file.twb", mcp_credentials=None)
+        mode = detect_mode(input_path="/path/to/file.twb",
+                           mcp_credentials=None)
         assert mode == "offline"
 
     def test_custom_tools_are_always_available(self):
@@ -78,3 +80,121 @@ class TestMissingCredentials:
         assert "write_lookml_file" in names
         assert "search_tableau_docs" in names
         assert "search_lookml_docs" in names
+
+
+class TestMergeSemanticModelNewViews:
+    """Regression: LLM-added views with sparse fields must be backfilled
+    with required FieldSchema defaults so EnrichedSemanticModel validates."""
+
+    def _minimal_base(self):
+        return {
+            "views": [{
+                "name": "orders",
+                "source_datasource": "orders_ds",
+                "sql_table_name": "orders",
+                "fields": [
+                    {
+                        "name": "sales", "original_name": "Sales",
+                        "lookml_type": "measure", "datatype": "real",
+                        "sql": "${TABLE}.sales", "label": "Sales",
+                        "description": None, "migration_risk": "low",
+                        "confidence": 1.0, "reasoning": "auto",
+                        "needs_human_review": False, "formula": None,
+                        "primary_key": False, "hidden": False,
+                        "value_format_name": None, "timeframes": None,
+                        "measure_type": "sum", "is_parameter": False,
+                        "param_type": None, "param_default": None,
+                        "param_allowed_values": None,
+                    }
+                ],
+                "hierarchies": [],
+            }],
+            "relationships": [],
+            "warnings": [],
+        }
+
+    def _sparse_new_view(self):
+        """Simulate what the LLM generates: minimal fields, missing required attrs."""
+        return {
+            "name": "category_sales_by_category",
+            "sql_table_name": None,
+            "fields": [
+                {"name": "category", "lookml_type": "dimension",
+                 "primary_key": True},
+                {"name": "total_sales", "lookml_type": "measure",
+                 "description": "Sum of sales grouped by the derived table."},
+            ],
+        }
+
+    @pytest.mark.unit
+    def test_new_view_backfill_passes_schema_validation(self):
+        """Merged model with sparse LLM-added view must validate as EnrichedSemanticModel."""
+        from tableau_migrate.agent.mcp import _merge_semantic_model
+        from tableau_migrate.agent.schemas import EnrichedSemanticModel
+
+        base = self._minimal_base()
+        incoming = dict(base)
+        incoming["views"] = [base["views"][0], self._sparse_new_view()]
+
+        merged = _merge_semantic_model(base, incoming)
+        model = EnrichedSemanticModel(**merged)
+        assert len(model.views) == 2
+
+    @pytest.mark.unit
+    def test_new_view_backfill_sets_source_datasource(self):
+        """Merged model new view must have source_datasource set."""
+        from tableau_migrate.agent.mcp import _merge_semantic_model
+
+        base = self._minimal_base()
+        incoming = dict(base)
+        incoming["views"] = [base["views"][0], self._sparse_new_view()]
+
+        merged = _merge_semantic_model(base, incoming)
+        new_view = next(
+            v for v in merged["views"] if v["name"] == "category_sales_by_category")
+        assert "source_datasource" in new_view
+        assert new_view["source_datasource"] != ""
+
+    @pytest.mark.unit
+    def test_new_view_field_backfill_sets_required_fields(self):
+        """Fields in LLM-added views must have all required FieldSchema attrs."""
+        from tableau_migrate.agent.mcp import _merge_semantic_model
+
+        base = self._minimal_base()
+        incoming = dict(base)
+        incoming["views"] = [base["views"][0], self._sparse_new_view()]
+
+        merged = _merge_semantic_model(base, incoming)
+        new_view = next(
+            v for v in merged["views"] if v["name"] == "category_sales_by_category")
+        for field in new_view["fields"]:
+            assert "original_name" in field
+            assert "migration_risk" in field
+            assert "confidence" in field
+            assert "reasoning" in field
+            assert "needs_human_review" in field
+            assert "formula" in field
+            assert "hidden" in field
+            assert "value_format_name" in field
+            assert "timeframes" in field
+            assert "measure_type" in field
+            assert "primary_key" in field
+
+    @pytest.mark.unit
+    def test_new_view_preserves_llm_supplied_fields(self):
+        """Backfill must not overwrite values the LLM actually provided."""
+        from tableau_migrate.agent.mcp import _merge_semantic_model
+
+        base = self._minimal_base()
+        incoming = dict(base)
+        incoming["views"] = [base["views"][0], self._sparse_new_view()]
+
+        merged = _merge_semantic_model(base, incoming)
+        new_view = next(
+            v for v in merged["views"] if v["name"] == "category_sales_by_category")
+        cat_field = next(
+            f for f in new_view["fields"] if f["name"] == "category")
+        total_field = next(
+            f for f in new_view["fields"] if f["name"] == "total_sales")
+        assert cat_field["primary_key"] is True
+        assert total_field["description"] == "Sum of sales grouped by the derived table."

@@ -168,3 +168,36 @@ class TestDescribePrompt:
         prompt = get_system_prompt("describe")
         assert "sk-" not in prompt
         assert "password" not in prompt.lower()
+
+
+class TestAnalyzePromptLodInstructions:
+    """Task 5.1: analyze prompt contains LOD handling instructions."""
+
+    def test_analyze_prompt_mentions_lod(self):
+        assert "LOD" in ANALYZE_SYSTEM_PROMPT
+
+    def test_analyze_prompt_mentions_derived_table(self):
+        assert "derived_table" in ANALYZE_SYSTEM_PROMPT
+
+    def test_analyze_prompt_mentions_lod_views_and_relationships(self):
+        lower = ANALYZE_SYSTEM_PROMPT.lower()
+        assert "view" in lower
+        assert "relationship" in lower or "join" in lower
+
+    def test_analyze_prompt_mentions_lod_type(self):
+        assert "FIXED" in ANALYZE_SYSTEM_PROMPT or "INCLUDE" in ANALYZE_SYSTEM_PROMPT
+
+
+class TestGeneratePromptDerivedTableInstructions:
+    """Task 6.1: generate prompt contains derived table instructions."""
+
+    def test_generate_prompt_mentions_derived_table_keyword(self):
+        assert "derived_table" in GENERATE_SYSTEM_PROMPT
+
+    def test_generate_prompt_mentions_derived_table_phrase(self):
+        lower = GENERATE_SYSTEM_PROMPT.lower()
+        assert "derived table" in lower
+
+    def test_generate_prompt_mentions_sql_table_name_null(self):
+        lower = GENERATE_SYSTEM_PROMPT.lower()
+        assert "sql_table_name" in lower or "null" in lower

@@ -85,8 +85,8 @@ def test_table_calculation_classified_as_unsupported():
 
 
 @pytest.mark.unit
-def test_lod_expression_classified_as_unsupported():
-    """7.2b Field with a LOD expression formula → 'unsupported' or 'needs_human_review'."""
+def test_lod_expression_classified_as_lod_expression():
+    """7.2b Field with a LOD expression formula → 'lod_expression' (not killed as unsupported)."""
     from tableau_migrate.classification.rules import classify_field
 
     field = _make_field(
@@ -96,7 +96,7 @@ def test_lod_expression_classified_as_unsupported():
         formula="{FIXED [Customer Name] : SUM([Sales])}",
     )
     result = classify_field(field)
-    assert result.category in {"unsupported", "needs_human_review"}
+    assert result.category == "lod_expression"
 
 
 # ---------------------------------------------------------------------------

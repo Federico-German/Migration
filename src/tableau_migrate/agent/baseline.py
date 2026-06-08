@@ -109,6 +109,10 @@ CATEGORY_TO_LOOKML_MAP: dict[str, dict[str, Any]] = {
         "lookml_type": "dimension",
         "needs_human_review": True,
     },
+    "lod_expression": {
+        "lookml_type": "derived_table",
+        "needs_human_review": True,
+    },
 }
 
 _UNKNOWN_CATEGORY_DEFAULT: dict[str, Any] = {

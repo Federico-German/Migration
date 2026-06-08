@@ -93,6 +93,33 @@ scratch.
 - Store the enriched model using `update_semantic_model`.
 - If the baseline already looks correct, call `update_semantic_model` with
   it unchanged (adding descriptions is always worthwhile).
+
+## LOD Expression Handling
+
+Fields with `lookml_type="derived_table"` originate from Tableau LOD
+expressions (FIXED, INCLUDE, or EXCLUDE). For each such field:
+
+1. Parse the LOD formula to identify:
+   - Type: FIXED, INCLUDE, or EXCLUDE
+   - Dimensions (the fixed grain, e.g. `[Customer ID]`)
+   - Aggregate function (e.g. SUM, AVG)
+   - Source measure (e.g. `[Sales]`)
+2. Create a new **`ViewSchema`** for the derived table:
+   - Name it descriptively (e.g. `orders_customer_total_sales`)
+   - Set `sql_table_name: null` (signals it is a derived table)
+   - Add a dimension for each FIXED dimension (mark the join key as primary key)
+   - Add a dimension for the aggregated value
+3. Add a **`RelationshipSchema`** joining the new view to the parent view:
+   - `left_view`: parent view name
+   - `right_view`: new derived table view name
+   - `join_field`: the shared FIXED dimension
+   - `relationship`: `"many_to_one"` for FIXED LODs (default)
+4. Reclassify the original field:
+   - Change `lookml_type` to `"dimension"`
+   - Set `sql` to reference the derived table field (e.g. `${orders_customer_total_sales.total_sales}`)
+   - Keep `needs_human_review: true` for INCLUDE/EXCLUDE LODs
+
+Use `search_lookml_docs` with query "derived table" for syntax patterns.
 """
 
 GENERATE_SYSTEM_PROMPT = """\
@@ -157,6 +184,28 @@ view: <view_name> {
 - All sql expressions must end with `;;`.
 - Use snake_case for all view and field names.
 - Use Title Case for all labels.
+
+## Derived Table Views
+
+Views with `sql_table_name: null` are derived table views produced from LOD
+expressions. For each such view:
+
+1. Emit a `derived_table:` block instead of `sql_table_name`:
+   ```
+   view: <view_name> {
+     derived_table: {
+       sql: SELECT <dimensions>, <aggregate>(<measure>)
+            FROM ${<parent_view>.SQL_TABLE_NAME}
+            GROUP BY <dimensions> ;;
+     }
+     ...
+   }
+   ```
+2. Mark the join-key dimension with `primary_key: yes`.
+3. In the model file, emit an `explore` join block for each `RelationshipSchema`
+   that references this derived table view.
+
+Use `search_lookml_docs` with query "derived table sql" for reference patterns.
 
 ## Parameter-only views
 
