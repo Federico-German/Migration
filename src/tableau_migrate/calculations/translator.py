@@ -101,6 +101,12 @@ _ROUND_RE = re.compile(
     re.IGNORECASE,
 )
 
+# Tableau-only functions with no standard SQL equivalent
+_TABLEAU_ONLY_FUNC_RE = re.compile(
+    r"\b(DATEPARSE|MAKEDATE|MAKEDATETIME|MAKETIME)\s*\(",
+    re.IGNORECASE,
+)
+
 # Valid SQL subset: only allows known-safe tokens (no raw SQL injection vectors)
 _VALID_SQL_RE = re.compile(
     r"^[a-zA-Z0-9_\s\.\(\),'\"\+\-\*/=<>!%\|\&\^\~\n]+$"
@@ -170,6 +176,20 @@ def translate_formula(
             reason=(
                 "Formula contains a LOD expression (FIXED/INCLUDE/EXCLUDE); "
                 "high-risk, requires human review."
+            ),
+        )
+
+    # --- Tableau-only functions (no SQL equivalent) ---
+    m_tab = _TABLEAU_ONLY_FUNC_RE.search(stripped)
+    if m_tab:
+        func_name = m_tab.group(1).upper()
+        return TranslationResult(
+            status="needs_human_review",
+            sql_candidate=None,
+            is_high_risk=True,
+            reason=(
+                f"Formula contains Tableau-specific function "
+                f"{func_name} which has no standard SQL equivalent."
             ),
         )
 

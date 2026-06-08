@@ -79,6 +79,7 @@ class WorksheetInventory(BaseModel):
     name: str
     datasource_name: Optional[str] = None
     used_fields: List[FieldRef] = Field(default_factory=list)
+    analytics_features: List[str] = Field(default_factory=list)
 
     model_config = {"frozen": True}
 

@@ -275,6 +275,8 @@ def build_deterministic_baseline(
             if cr.category == "unsupported":
                 mapping["lookml_type"] = "unsupported"
                 mapping["needs_human_review"] = True
+            elif tr.status == "needs_human_review":
+                mapping["needs_human_review"] = True
 
             field_schemas.append(_build_field_dict(
                 norm_name=norm_name,

@@ -16,6 +16,11 @@ from tableau_migrate.semantic.models import (
 )
 
 
+# Tableau clustering generates fields named AdhocCluster:N.
+# These are categorical labels (1, 2, 3…), not quantities.
+_ADHOC_CLUSTER_RE = re.compile(r"AdhocCluster:\d+", re.IGNORECASE)
+
+
 # ---------------------------------------------------------------------------
 # Public helpers (tested directly by 5.2 and 5.4)
 # ---------------------------------------------------------------------------
@@ -168,12 +173,15 @@ def _normalize_datasources(
         for raw_f, norm_n in zip(ds.fields, all_field_norm[:reg_count]):
             field_label = _strip_brackets(raw_f.name)
             field_id = generate_id("field", norm_n, parent_id=ds_id)
+            datatype = raw_f.datatype
+            if _ADHOC_CLUSTER_RE.search(raw_f.name):
+                datatype = "string"
             norm_fields.append(
                 NormalizedField(
                     id=field_id,
                     name=norm_n,
                     label=field_label,
-                    datatype=raw_f.datatype,
+                    datatype=datatype,
                     role=raw_f.role,
                     aggregation=raw_f.aggregation,
                 )

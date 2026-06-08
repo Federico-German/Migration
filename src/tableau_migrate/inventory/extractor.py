@@ -188,15 +188,57 @@ def _extract_worksheets(
                         )
                     )
 
+        analytics_features = _detect_analytics_features(
+            ws_el, used_fields
+        )
+
         result.append(
             WorksheetInventory(
                 name=ws_name,
                 datasource_name=datasource_name,
                 used_fields=used_fields,
+                analytics_features=analytics_features,
             )
         )
 
     return result
+
+
+_ADHOC_CLUSTER_RE = re.compile(r"AdhocCluster:\d+", re.IGNORECASE)
+
+
+def _detect_analytics_features(
+    ws_el: Element, used_fields: List[FieldRef]
+) -> List[str]:
+    """Detect Tableau built-in analytics features in a worksheet.
+
+    Checks for:
+    - ``<forecast>`` elements (Tableau forecasting)
+    - ``<trend-line>`` elements (Tableau trend lines)
+    - ``AdhocCluster:*`` field names (Tableau clustering)
+    """
+    features: List[str] = []
+
+    _FORECAST_TAGS = (
+        ".//forecast-specification",
+        ".//forecast",
+    )
+    if any(ws_el.find(t) is not None for t in _FORECAST_TAGS):
+        features.append("forecast")
+
+    _TREND_TAGS = (
+        ".//trend-line",
+        ".//reference-line",
+    )
+    if any(ws_el.find(t) is not None for t in _TREND_TAGS):
+        features.append("trend_line")
+
+    for f in used_fields:
+        if _ADHOC_CLUSTER_RE.search(f.name):
+            features.append("clustering")
+            break
+
+    return features
 
 
 def _extract_dashboards(

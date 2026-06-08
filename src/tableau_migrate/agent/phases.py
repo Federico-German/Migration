@@ -734,6 +734,25 @@ def run_decide_phase(state: dict[str, Any]) -> dict[str, Any]:
             if result.warning:
                 warnings.append(result.warning)
 
+    # Emit UnsupportedFeatureEntry for Tableau analytics features
+    raw_inv = state.get("raw_inventory", {})
+    for ws in raw_inv.get("worksheets", []):
+        for feature in ws.get("analytics_features", []):
+            unsupported_features.append({
+                "feature_type": f"tableau_{feature}",
+                "source_object_id": ws.get("name", "unknown"),
+                "reason": (
+                    f"Worksheet '{ws.get('name', 'unknown')}' uses "
+                    f"Tableau's built-in {feature} feature. This "
+                    f"has no LookML equivalent and cannot be "
+                    f"migrated automatically."
+                ),
+                "recommended_next_action": (
+                    "Document as out-of-scope or implement "
+                    "equivalent analytics in the target BI tool."
+                ),
+            })
+
     return {
         "decision_log": decision_log,
         "unsupported_features": unsupported_features,
