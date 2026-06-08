@@ -861,11 +861,8 @@ def run_generate_phase(state: dict[str, Any]) -> dict[str, Any]:
         reasoning_log.append(dict(record))
 
     view_names = [v.get("name", "unknown") for v in views]
-    connection_name = state.get("raw_inventory", {}).get(
-        "workbook_name", "migrated"
-    )
     model_content = render_model_content(
-        view_names, relationships, connection_name
+        view_names, relationships, "YOUR_CONNECTION_NAME"
     )
     model_path = f"{output_dir}/migrated.model.lkml"
     artifacts[model_path] = model_content

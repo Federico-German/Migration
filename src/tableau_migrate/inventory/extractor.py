@@ -34,6 +34,7 @@ def extract_inventory(doc: TableauDocument) -> WorkbookInventory:
 
     datasources = _extract_datasources(root, warnings)
     worksheets = _extract_worksheets(root, warnings)
+    _backfill_fields_from_worksheets(datasources, worksheets, warnings)
     dashboards = _extract_dashboards(root, worksheets, warnings)
 
     workbook_name = root.get("caption") or Path(doc.source_path).stem
@@ -241,6 +242,53 @@ def _extract_dashboards(
         )
 
     return result
+
+
+def _backfill_fields_from_worksheets(
+    datasources: List[DatasourceInventory],
+    worksheets: List[WorksheetInventory],
+    warnings: List[str],
+) -> None:
+    """Backfill datasource fields from worksheet usage.
+
+    Federated or live datasources may not declare all fields as <column>
+    elements.  Worksheets reference additional fields via
+    <datasource-dependencies>.  This function adds any worksheet-used
+    fields that are missing from the datasource's field list.
+
+    Mutates ``datasources`` in-place (replaces entries).
+    """
+    ds_by_name = {ds.name: (i, ds) for i, ds in enumerate(datasources)}
+
+    for ws in worksheets:
+        if not ws.datasource_name or ws.datasource_name not in ds_by_name:
+            continue
+        idx, ds = ds_by_name[ws.datasource_name]
+        existing_names = {f.name for f in ds.fields}
+        # Also exclude calculated fields and parameters
+        existing_names |= {c.name for c in ds.calculated_fields}
+        existing_names |= {p.name for p in ds.parameters}
+
+        new_fields: List[FieldRef] = []
+        for wf in ws.used_fields:
+            if wf.name not in existing_names:
+                existing_names.add(wf.name)
+                new_fields.append(wf)
+
+        if new_fields:
+            added_names = ", ".join(
+                f.name.strip("[]") for f in new_fields
+            )
+            warnings.append(
+                f"Data source {ds.name!r}: backfilled "
+                f"{len(new_fields)} field(s) from worksheet "
+                f"usage ({added_names})."
+            )
+            replaced = ds.model_copy(
+                update={"fields": list(ds.fields) + new_fields}
+            )
+            datasources[idx] = replaced
+            ds_by_name[ws.datasource_name] = (idx, replaced)
 
 
 def _extract_relation_metadata(

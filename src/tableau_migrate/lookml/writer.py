@@ -40,7 +40,7 @@ def write_lookml_project(
 
 def _render_model(model_name: str, view_names: list) -> str:
     """Render a minimal LookML model file."""
-    lines = [f"connection: \"{model_name}\"", ""]
+    lines = ["connection: \"YOUR_CONNECTION_NAME\"", ""]
     for vn in sorted(view_names):
         lines.append(f"include: \"/views/{vn}.view.lkml\"")
     lines.append("")
