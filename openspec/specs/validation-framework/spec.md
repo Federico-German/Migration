@@ -40,6 +40,18 @@ The system SHALL parse each generated `.lkml` file for basic syntax sanity (bloc
 - **WHEN** a generated `.lkml` file contains a `measure:` block whose `sql:` line includes aggregate functions
 - **THEN** validation passes (aggregates in measures are valid LookML)
 
+#### Scenario: ELSEIF keyword in sql block fails validation
+- **WHEN** a generated `.lkml` file contains a dimension or measure block whose `sql:` expression includes the keyword `ELSEIF`
+- **THEN** validation fails with a message identifying the block name and the invalid keyword
+
+#### Scenario: Valid CASE WHEN in sql block passes validation
+- **WHEN** a generated `.lkml` file contains a block whose `sql:` expression uses `CASE WHEN ... WHEN ... ELSE ... END` (no ELSEIF)
+- **THEN** the Tableau-keyword check passes
+
+#### Scenario: ELSEIF in description does not fail validation
+- **WHEN** a generated `.lkml` file contains the string `ELSEIF` only inside a `description:` field (not in `sql:`)
+- **THEN** validation passes — only `sql:` expressions are checked for invalid keywords
+
 ### Requirement: No unsupported calculation emitted as valid LookML
 
 The system SHALL fail validation when any field classified `unsupported` or `needs_human_review` appears as a LookML `dimension`, `measure`, or `dimension_group` block in any generated `.lkml` file.

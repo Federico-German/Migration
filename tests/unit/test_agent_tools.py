@@ -144,3 +144,51 @@ class TestCheckFieldReferences:
         known_fields = ["total_sales", "order_count"]
         result = check_field_references(content, known_fields)
         assert result["valid"] is True
+
+
+class TestTableauKeywordInSqlBlock:
+    """BUG-018: Detect Tableau-specific keywords (ELSEIF) in sql: blocks."""
+
+    def test_elseif_in_sql_block_fails_validation(self):
+        content = (
+            "view: orders {\n"
+            "  dimension: status {\n"
+            "    type: string\n"
+            "    sql: CASE WHEN ${TABLE}.score >= 90 THEN 'A'\n"
+            "         ELSEIF ${TABLE}.score >= 80 THEN 'B'\n"
+            "         ELSE 'F' END ;;\n"
+            "  }\n"
+            "}"
+        )
+        result = validate_lookml_syntax(content)
+        assert result["valid"] is False
+        assert any("ELSEIF" in e for e in result["errors"])
+
+    def test_valid_case_when_in_sql_block_passes(self):
+        content = (
+            "view: orders {\n"
+            "  dimension: status {\n"
+            "    type: string\n"
+            "    sql: CASE WHEN ${TABLE}.score >= 90 THEN 'A'\n"
+            "         WHEN ${TABLE}.score >= 80 THEN 'B'\n"
+            "         ELSE 'F' END ;;\n"
+            "  }\n"
+            "}"
+        )
+        result = validate_lookml_syntax(content)
+        assert result["valid"] is True
+
+    def test_elseif_in_description_only_passes(self):
+        content = (
+            "view: orders {\n"
+            "  dimension: status {\n"
+            "    description: \"Uses ELSEIF logic from Tableau\"\n"
+            "    type: string\n"
+            "    sql: CASE WHEN ${TABLE}.score >= 90 THEN 'A'\n"
+            "         WHEN ${TABLE}.score >= 80 THEN 'B'\n"
+            "         ELSE 'F' END ;;\n"
+            "  }\n"
+            "}"
+        )
+        result = validate_lookml_syntax(content)
+        assert result["valid"] is True

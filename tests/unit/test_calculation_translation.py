@@ -165,3 +165,102 @@ def test_malformed_llm_sql_falls_back_to_needs_human_review(monkeypatch):
     assert result.warning is not None or result.status in {
         "supported", "needs_human_review"
     }
+
+
+# ---------------------------------------------------------------------------
+# BUG-018: Multi-branch IF/ELSEIF/ELSE/END translation
+# ---------------------------------------------------------------------------
+
+@pytest.mark.unit
+def test_two_branch_elseif_translates_to_case_when():
+    """Two-branch IF/ELSEIF/ELSE/END → CASE WHEN with two WHEN clauses."""
+    from tableau_migrate.calculations.translator import translate_formula
+
+    formula = 'IF [x] >= 0.15 THEN "Strong" ELSEIF [x] >= 0 THEN "Adequate" ELSE "Weak" END'
+    result = translate_formula(formula)
+    assert result.status == "supported"
+    assert result.sql_candidate is not None
+    sql = result.sql_candidate.upper()
+    assert "CASE" in sql
+    assert sql.count("WHEN") == 2
+    assert "ELSE" in sql
+    assert "END" in sql
+
+
+@pytest.mark.unit
+def test_three_branch_elseif_translates_to_case_when():
+    """Three-branch IF/ELSEIF/ELSEIF/ELSE/END → CASE WHEN with three WHEN clauses."""
+    from tableau_migrate.calculations.translator import translate_formula
+
+    formula = (
+        'IF [Score] >= 90 THEN "A" '
+        'ELSEIF [Score] >= 80 THEN "B" '
+        'ELSEIF [Score] >= 70 THEN "C" '
+        'ELSE "F" END'
+    )
+    result = translate_formula(formula)
+    assert result.status == "supported"
+    assert result.sql_candidate is not None
+    sql = result.sql_candidate.upper()
+    assert sql.count("WHEN") == 3
+    assert "ELSE" in sql
+
+
+@pytest.mark.unit
+def test_elseif_without_else_clause():
+    """IF/ELSEIF/END without ELSE → CASE WHEN without ELSE."""
+    from tableau_migrate.calculations.translator import translate_formula
+
+    formula = 'IF [x] > 100 THEN "High" ELSEIF [x] > 50 THEN "Medium" END'
+    result = translate_formula(formula)
+    assert result.status == "supported"
+    assert result.sql_candidate is not None
+    sql = result.sql_candidate.upper()
+    assert sql.count("WHEN") == 2
+    # No ELSE clause between last WHEN...THEN and END
+    assert "ELSE" not in sql or sql.index("ELSE") < sql.index("END")
+
+
+@pytest.mark.unit
+def test_elseif_with_parameter_refs():
+    """IF/ELSEIF with parameter references emits liquid syntax."""
+    from tableau_migrate.calculations.translator import translate_formula
+
+    formula = (
+        'IF [Sales] >= [Parameter 1] THEN "High" '
+        'ELSEIF [Sales] >= 0 THEN "Low" '
+        'ELSE "Negative" END'
+    )
+    params = {"[Parameter 1]": "sales_threshold"}
+    result = translate_formula(formula, parameters=params)
+    assert result.status == "supported"
+    assert result.sql_candidate is not None
+    assert "{% parameter sales_threshold %}" in result.sql_candidate
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("formula", [
+    'IF [x] >= 0.15 THEN "Strong" ELSEIF [x] >= 0 THEN "Adequate" ELSE "Weak" END',
+    'IF [Score] >= 90 THEN "A" ELSEIF [Score] >= 80 THEN "B" ELSE "F" END',
+    'IF [x] > 100 THEN "High" ELSEIF [x] > 50 THEN "Medium" END',
+])
+def test_elseif_output_never_contains_elseif_keyword(formula):
+    """sql_candidate must never contain the Tableau keyword ELSEIF."""
+    from tableau_migrate.calculations.translator import translate_formula
+
+    result = translate_formula(formula)
+    assert result.sql_candidate is not None
+    assert "ELSEIF" not in result.sql_candidate.upper()
+
+
+@pytest.mark.unit
+def test_simple_if_then_else_regression():
+    """Simple IF/THEN/ELSE (no ELSEIF) still works after adding the new handler."""
+    from tableau_migrate.calculations.translator import translate_formula
+
+    formula = 'IF [Profit] > 0 THEN "Profitable" ELSE "Not Profitable" END'
+    result = translate_formula(formula)
+    assert result.status == "supported"
+    assert result.sql_candidate is not None
+    assert "CASE WHEN" in result.sql_candidate.upper()
+    assert "ELSEIF" not in result.sql_candidate.upper()

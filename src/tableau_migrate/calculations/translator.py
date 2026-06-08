@@ -38,6 +38,12 @@ _STRING_CONCAT_RE = re.compile(
     r'^((\[[^\]]+\]|"[^"]*")\s*\+\s*)+(\[[^\]]+\]|"[^"]*")\s*$'
 )
 
+# Multi-branch IF/ELSEIF/.../ELSE/END gate (checked before simple IF)
+_IF_ELSEIF_RE = re.compile(
+    r"^IF\b.+?\bELSEIF\b.+?\bEND\s*$",
+    re.IGNORECASE | re.DOTALL,
+)
+
 # Simple IF/THEN/ELSE (non-nested)
 _IF_THEN_ELSE_RE = re.compile(
     r"^IF\s+(.+?)\s+THEN\s+(.+?)\s+ELSE\s+(.+?)\s+END\s*$",
@@ -304,6 +310,16 @@ def translate_formula(
             reason="Aggregate ratio translated with NULLIF denominator protection.",
         )
 
+    # --- Multi-branch IF/ELSEIF/.../ELSE/END ---
+    if _IF_ELSEIF_RE.match(stripped):
+        sql = _translate_if_elseif(stripped, _params)
+        if sql is not None:
+            return TranslationResult(
+                status="supported",
+                sql_candidate=sql,
+                reason="Multi-branch IF/ELSEIF translated to CASE WHEN.",
+            )
+
     # --- Simple IF/THEN/ELSE ---
     m = _IF_THEN_ELSE_RE.match(stripped)
     if m:
@@ -377,6 +393,59 @@ def translate_formula(
         sql_candidate=None,
         reason="Formula could not be translated deterministically.",
     )
+
+
+# ---------------------------------------------------------------------------
+# Multi-branch IF/ELSEIF tokenizer
+# ---------------------------------------------------------------------------
+
+_BRANCH_KEYWORD_RE = re.compile(
+    r"\b(IF|ELSEIF|ELSE|END)\b", re.IGNORECASE
+)
+
+
+def _translate_if_elseif(
+    formula: str,
+    parameters: dict[str, str] | None = None,
+) -> str | None:
+    """Translate IF/ELSEIF/.../ELSE/END to CASE WHEN/.../ELSE/END.
+
+    Returns the SQL string on success, or None if parsing fails.
+    """
+    _params = parameters or {}
+    tokens: list[tuple[str, int]] = [
+        (m.group(1).upper(), m.start())
+        for m in _BRANCH_KEYWORD_RE.finditer(formula)
+    ]
+    if len(tokens) < 3 or tokens[0][0] != "IF" or tokens[-1][0] != "END":
+        return None
+
+    parts: list[str] = ["CASE"]
+    i = 0
+    while i < len(tokens) - 1:  # skip END
+        kw, pos = tokens[i]
+        next_kw, next_pos = tokens[i + 1]
+
+        if kw in ("IF", "ELSEIF"):
+            # Body between this keyword and the next keyword
+            body = formula[pos + len(kw):next_pos].strip()
+            # Split on THEN
+            then_idx = re.search(r"\bTHEN\b", body, re.IGNORECASE)
+            if then_idx is None:
+                return None
+            condition = body[:then_idx.start()].strip()
+            value = body[then_idx.end():].strip()
+            parts.append(
+                f"WHEN {_translate_condition(condition, _params)} "
+                f"THEN {_translate_value(value, _params)}"
+            )
+        elif kw == "ELSE":
+            body = formula[pos + len(kw):next_pos].strip()
+            parts.append(f"ELSE {_translate_value(body, _params)}")
+        i += 1
+
+    parts.append("END")
+    return " ".join(parts)
 
 
 def _translate_condition(

@@ -30,6 +30,9 @@ _FIELD_REF_RE = re.compile(r"\$\{(?!TABLE\b)([a-zA-Z_][a-zA-Z0-9_]*)\}")
 _LOOKML_BRACE_RE = re.compile(r"[{}]")
 _LOOKML_REQUIRED_DOUBLE_SEMICOLON = re.compile(r"sql\s*:[^;]+(?<!\s);(?!;)")
 
+_TABLEAU_SQL_KEYWORDS = re.compile(r"\bELSEIF\b", re.IGNORECASE)
+_SQL_BLOCK_RE = re.compile(r"sql\s*:\s*(.+?)\s*;;", re.DOTALL)
+
 
 def read_twb_file(path: str) -> dict[str, Any]:
     """Parse a Tableau .twb or .twbx file and return the raw inventory.
@@ -166,6 +169,15 @@ def validate_lookml_syntax(content: str) -> dict[str, Any]:
                     f"'{agg_hit.group(1).upper()}' "
                     f"in dimension '{dim_name}'."
                 )
+
+    # Detect Tableau-specific keywords in sql: expressions
+    for sql_m in _SQL_BLOCK_RE.finditer(content):
+        sql_expr = sql_m.group(1)
+        for kw_m in _TABLEAU_SQL_KEYWORDS.finditer(sql_expr):
+            errors.append(
+                f"Tableau keyword '{kw_m.group()}' found in sql: expression "
+                f"at position {sql_m.start()}."
+            )
 
     return {"valid": len(errors) == 0, "errors": errors}
 

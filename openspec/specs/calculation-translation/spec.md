@@ -16,6 +16,26 @@ The system SHALL detect and translate the following subset of Tableau calculated
 - **WHEN** a calculated field is a non-nested `IF [field] THEN value1 ELSE value2 END`
 - **THEN** the system produces a `CASE WHEN ... THEN ... ELSE ... END` candidate
 
+#### Scenario: Multi-branch IF/ELSEIF/ELSE translates to CASE WHEN
+- **WHEN** a calculated field is `IF [x] >= 0.15 THEN "Strong" ELSEIF [x] >= 0 THEN "Adequate" ELSE "Weak" END`
+- **THEN** the system produces `CASE WHEN x >= 0.15 THEN 'Strong' WHEN x >= 0 THEN 'Adequate' ELSE 'Weak' END` with `status="supported"`
+
+#### Scenario: IF/ELSEIF with many branches
+- **WHEN** a calculated field has multiple ELSEIF branches (e.g., `IF ... ELSEIF ... ELSEIF ... ELSE ... END`)
+- **THEN** the system produces a CASE expression with one `WHEN ... THEN` clause per branch
+
+#### Scenario: IF/ELSEIF with parameter references emits liquid syntax
+- **WHEN** a formula is `IF [Sales] >= [Parameter 1] THEN "High" ELSEIF [Sales] >= 0 THEN "Low" ELSE "Negative" END` and `[Parameter 1]` is a known parameter with normalized name `sales_threshold`
+- **THEN** the SQL candidate contains `{% parameter sales_threshold %}` in the first WHEN condition
+
+#### Scenario: IF/ELSEIF without ELSE clause
+- **WHEN** a calculated field is `IF [x] > 100 THEN "High" ELSEIF [x] > 50 THEN "Medium" END` (no ELSE)
+- **THEN** the system produces `CASE WHEN x > 100 THEN 'High' WHEN x > 50 THEN 'Medium' END` (no ELSE clause)
+
+#### Scenario: Output never contains ELSEIF keyword
+- **WHEN** any formula containing `ELSEIF` is translated
+- **THEN** the `sql_candidate` never contains the string `ELSEIF`
+
 #### Scenario: IIF expression
 - **WHEN** a calculated field uses `IIF(condition, true_value, false_value)`
 - **THEN** the system produces a `CASE WHEN condition THEN true_value ELSE false_value END` candidate
