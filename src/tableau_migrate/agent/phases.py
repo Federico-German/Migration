@@ -496,20 +496,23 @@ def run_analyze_phase(state: dict[str, Any]) -> dict[str, Any]:
                         "error": str(exc),
                     })
 
+        llm_reasoning = react_result.get("reasoning_texts", [])
+
         if ds_dump is None or not ds_dump.get("views"):
             # Fall back to deterministic baseline
             ds_dump = baseline_dump
             reasoning_chain = [
                 f"LLM enrichment produced no valid views for '{ds_name}'.",
                 "Falling back to deterministic baseline.",
-            ]
+            ] + llm_reasoning
             confidence = 0.5
         else:
-            reasoning_chain = [
+            reasoning_chain = llm_reasoning or [
                 f"Ran ReAct loop for datasource '{ds_name}'.",
-                "Used LLM-enriched model from store.",
-                f"Found {len(ds_dump.get('views', []))} view(s).",
             ]
+            reasoning_chain.append(
+                f"Found {len(ds_dump.get('views', []))} view(s)."
+            )
             confidence = 0.85
 
         # 5. Description enrichment pass — fills undescribed fields
@@ -866,13 +869,18 @@ def run_generate_phase(state: dict[str, Any]) -> dict[str, Any]:
                     artifacts[output_path] = patched
                     write_lookml_file(output_path, patched)
 
+        llm_reasoning = react_result.get("reasoning_texts", [])
+        gen_chain = llm_reasoning or [
+            f"Ran ReAct loop for view '{view_name}'.",
+        ]
+        gen_chain.append(
+            f"Artifacts written: {list(artifacts.keys())}."
+        )
+
         record = create_reasoning_record(
             phase="generate",
             decision=f"LookML generation for view '{view_name}'",
-            reasoning_chain=[
-                f"Ran ReAct loop for view '{view_name}'.",
-                f"Artifacts written: {list(artifacts.keys())}.",
-            ],
+            reasoning_chain=gen_chain,
             alternatives_considered=[],
             confidence=0.85,
             token_usage=react_result["token_usage"],

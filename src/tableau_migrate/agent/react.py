@@ -98,6 +98,7 @@ def _run_react_loop(
     bound_llm = llm.bind_tools(tools) if tools else llm
     iterations = 0
     all_tool_calls: list[dict[str, Any]] = []
+    reasoning_texts: list[str] = []
 
     for _ in range(max_iterations):
         response: AIMessage = bound_llm.invoke(messages)
@@ -113,6 +114,10 @@ def _run_react_loop(
         token_usage["input_tokens"] += iter_tokens["input_tokens"]
         token_usage["output_tokens"] += iter_tokens["output_tokens"]
         token_usage["total_tokens"] += iter_tokens["total_tokens"]
+
+        content = getattr(response, "content", "") or ""
+        if content.strip():
+            reasoning_texts.append(content)
 
         tool_calls = getattr(response, "tool_calls", []) or []
 
@@ -158,4 +163,5 @@ def _run_react_loop(
         "token_usage": token_usage,
         "iterations": iterations,
         "tool_calls": all_tool_calls,
+        "reasoning_texts": reasoning_texts,
     }

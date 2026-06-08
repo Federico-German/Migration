@@ -324,6 +324,65 @@ class TestReactLoopToolCallsList:
         assert "another_tool" in names
 
 
+class TestReactLoopReasoningTexts:
+    """result['reasoning_texts'] captures LLM text content from each iteration."""
+
+    def test_reasoning_texts_present_in_result(self):
+        from tableau_migrate.agent.react import _run_react_loop
+
+        llm = _make_mock_llm(
+            [_ai_msg("I analyzed the model and found 3 views.")])
+        result = _run_react_loop(
+            llm=llm, tools=[], system_prompt="s",
+            user_message="u", max_iterations=5,
+        )
+        assert "reasoning_texts" in result
+        assert isinstance(result["reasoning_texts"], list)
+
+    def test_reasoning_texts_captures_ai_content(self):
+        from tableau_migrate.agent.react import _run_react_loop
+
+        llm = _make_mock_llm(
+            [_ai_msg("The view has 5 dimensions and 2 measures.")])
+        result = _run_react_loop(
+            llm=llm, tools=[], system_prompt="s",
+            user_message="u", max_iterations=5,
+        )
+        assert len(result["reasoning_texts"]) == 1
+        assert "5 dimensions" in result["reasoning_texts"][0]
+
+    def test_reasoning_texts_across_multiple_iterations(self):
+        from tableau_migrate.agent.react import _run_react_loop
+
+        tool_call = ToolCall(name="dummy_tool", args={"x": "a"}, id="tr1")
+        first = _ai_msg("Step 1: reading the model", tool_calls=[tool_call])
+        second = _ai_msg("Step 2: enrichment complete")
+        llm = _make_mock_llm([first, second])
+
+        result = _run_react_loop(
+            llm=llm, tools=[dummy_tool], system_prompt="s",
+            user_message="u", max_iterations=5,
+        )
+        assert len(result["reasoning_texts"]) == 2
+        assert "Step 1" in result["reasoning_texts"][0]
+        assert "Step 2" in result["reasoning_texts"][1]
+
+    def test_reasoning_texts_skips_empty_content(self):
+        from tableau_migrate.agent.react import _run_react_loop
+
+        tool_call = ToolCall(name="dummy_tool", args={"x": "a"}, id="tr2")
+        first = _ai_msg("", tool_calls=[tool_call])
+        second = _ai_msg("Final reasoning here")
+        llm = _make_mock_llm([first, second])
+
+        result = _run_react_loop(
+            llm=llm, tools=[dummy_tool], system_prompt="s",
+            user_message="u", max_iterations=5,
+        )
+        assert len(result["reasoning_texts"]) == 1
+        assert "Final reasoning" in result["reasoning_texts"][0]
+
+
 class TestReactLoopLoggerEmission:
     """Task 2 — logger param: react_iter events emitted per iteration."""
 
