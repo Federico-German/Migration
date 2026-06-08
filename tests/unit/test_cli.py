@@ -471,6 +471,54 @@ def test_build_result_does_not_synthesize_unsupported_from_fields(tmp_path):
 
 
 # ---------------------------------------------------------------------------
+# 7.3  build_result uses enriched semantic_model for normalized_model_json
+# ---------------------------------------------------------------------------
+
+@pytest.mark.unit
+def test_build_result_uses_enriched_model_when_views_present(tmp_path):
+    """7.3 When semantic_model has views, normalized_model_json contains views."""
+    import json
+    from tableau_migrate.cli import build_result
+
+    final_state = {
+        "semantic_model": {
+            "views": [{"name": "orders", "fields": []}],
+            "relationships": [],
+            "warnings": [],
+        },
+        "raw_inventory": {},
+        "normalized_model": '{"datasources": []}',
+        "semantic_graph_json": "",
+        "decision_log": [],
+        "unsupported_features": [],
+    }
+    result = build_result(final_state, tmp_path)
+    saved = json.loads(result.normalized_model_json)
+    assert "views" in saved, "enriched model should be used when views present"
+    assert "datasources" not in saved
+
+
+@pytest.mark.unit
+def test_build_result_falls_back_to_raw_model_when_no_views(tmp_path):
+    """7.3 When semantic_model has no views, normalized_model_json is the raw model."""
+    import json
+    from tableau_migrate.cli import build_result
+
+    raw = '{"datasources": [{"id": "ds1"}]}'
+    final_state = {
+        "semantic_model": {},
+        "raw_inventory": {},
+        "normalized_model": raw,
+        "semantic_graph_json": "",
+        "decision_log": [],
+        "unsupported_features": [],
+    }
+    result = build_result(final_state, tmp_path)
+    saved = json.loads(result.normalized_model_json)
+    assert "datasources" in saved
+
+
+# ---------------------------------------------------------------------------
 # 5.3  analyze output files same as old direct-call path (regression)
 # ---------------------------------------------------------------------------
 

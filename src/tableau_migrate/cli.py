@@ -98,7 +98,9 @@ def build_result(
             final_state.get("raw_inventory") or {}
         ),
         normalized_model_json=(
-            final_state.get("normalized_model") or ""
+            json.dumps(semantic_model, indent=2)
+            if semantic_model.get("views")
+            else (final_state.get("normalized_model") or "")
         ),
         semantic_graph_json=(
             final_state.get("semantic_graph_json") or ""
