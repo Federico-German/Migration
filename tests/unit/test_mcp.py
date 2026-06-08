@@ -4,7 +4,46 @@ from tableau_migrate.agent.mcp import (
     build_tool_set,
     detect_mode,
     get_custom_tools,
+    _normalize_relationship,
 )
+
+
+class TestNormalizeRelationship:
+    def test_join_field_list_coerced_to_string(self):
+        result = _normalize_relationship(
+            {
+                "left_view": "orders",
+                "right_view": "customers",
+                "join_field": ["region", "category"],
+                "relationship": "many_to_one",
+            }
+        )
+        assert result["join_field"] == "region, category"
+
+    def test_join_field_string_unchanged(self):
+        result = _normalize_relationship(
+            {
+                "left_view": "orders",
+                "right_view": "customers",
+                "join_field": "customer_id",
+                "relationship": "many_to_one",
+            }
+        )
+        assert result["join_field"] == "customer_id"
+
+    def test_join_keys_alias_coerced(self):
+        result = _normalize_relationship(
+            {"left_view": "a", "right_view": "b", "join_keys": ["id"]}
+        )
+        assert result["join_field"] == "id"
+
+    def test_defaults_applied(self):
+        result = _normalize_relationship(
+            {"left_view": "a", "right_view": "b"}
+        )
+        assert result["join_field"] == "unknown"
+        assert result["relationship"] == "many_to_one"
+        assert result["confidence"] == 0.7
 
 
 class TestInputModeDetection:

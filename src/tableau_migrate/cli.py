@@ -4,10 +4,12 @@ from __future__ import annotations
 import json
 import time
 import uuid
+import webbrowser
 from pathlib import Path
 from typing import Any, Optional
 
 import typer
+import uvicorn
 import yaml
 from dotenv import load_dotenv
 
@@ -295,6 +297,34 @@ def validate(
     else:
         typer.echo("Validation FAILED. See reports/validation_report.md.")
         raise typer.Exit(code=EXIT_VALIDATION_FAILURE)
+
+
+@app.command()
+def serve(
+    output_dir: Path = typer.Option(
+        ..., "--output-dir", help="Directory containing migration run outputs"
+    ),
+    port: int = typer.Option(8000, "--port", help="Port to listen on"),
+    open_browser: bool = typer.Option(
+        False, "--open", help="Open browser on startup"
+    ),
+) -> None:
+    """Start the FastAPI + UI server."""
+    if not output_dir.exists():
+        typer.echo(
+            f"Error: output directory '{output_dir}' does not exist.",
+            err=True,
+        )
+        raise typer.Exit(code=EXIT_CONFIG_ERROR)
+
+    from tableau_migrate.api.server import create_app
+
+    api_app = create_app(output_root=str(output_dir))
+
+    if open_browser:
+        webbrowser.open(f"http://localhost:{port}")
+
+    uvicorn.run(api_app, host="0.0.0.0", port=port)
 
 
 def main() -> None:

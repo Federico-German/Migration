@@ -89,6 +89,38 @@ A successful `migrate` run produces:
     llm_audit_log.json        (only when LLM calls were made)
 ```
 
+## Web UI
+
+tableau-migrate includes a web UI for uploading workbooks, monitoring live
+migration progress, and exploring results interactively.
+
+### Start the full stack
+
+Run in two terminals:
+
+```bash
+# Terminal 1 — FastAPI backend (port 8000)
+tableau-migrate serve --output-dir ./output
+# or: make serve
+
+# Terminal 2 — Next.js UI (port 3000, proxies /api and /ws to :8000)
+make ui-dev
+```
+
+Then open `http://localhost:3000` in your browser.
+
+Use `--port` and `--open` on the serve command:
+
+```bash
+tableau-migrate serve --output-dir ./output --port 9000 --open
+```
+
+### Build the frontend
+
+```bash
+make ui-build   # outputs to ui/.next/
+```
+
 ## Out-of-scope Features
 
 The following Tableau constructs are **not migrated to LookML** in this POC

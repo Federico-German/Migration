@@ -98,6 +98,9 @@ def _normalize_relationship(rel: dict) -> dict:
         canonical = _ALIASES.get(key, key)
         if canonical not in out:
             out[canonical] = val
+    # Coerce join_field from list to string (LLM sometimes returns a list)
+    if isinstance(out.get("join_field"), list):
+        out["join_field"] = ", ".join(str(f) for f in out["join_field"])
     # Defaults for required fields the LLM may omit
     out.setdefault("confidence", 0.7)
     out.setdefault("reasoning", "Inferred by LLM during enrichment.")

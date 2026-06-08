@@ -1,7 +1,16 @@
-.PHONY: test test-ci test-unit test-integration install
+.PHONY: test test-ci test-unit test-integration install serve ui-dev ui-build
 
 install:
 	pip install -e ".[dev]"
+
+serve:
+	tableau-migrate serve --output-dir ./output
+
+ui-dev:
+	npm --prefix ui run dev
+
+ui-build:
+	npm --prefix ui run build
 
 test:
 	pytest
