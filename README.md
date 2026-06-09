@@ -1,6 +1,75 @@
 # tableau-migrate
 
-A POC tool for migrating Tableau workbooks (`.twb` / `.twbx`) to LookML.
+A tool for migrating Tableau workbooks (`.twb` / `.twbx`) to LookML, powered by a LangGraph agent with LLM-driven analysis and code generation.
+
+## Architecture
+
+The migration pipeline is a **LangGraph `StateGraph`** with five nodes:
+
+```
+  ┌──────────────────────────────────────────────────────────────────┐
+  │                     tableau-migrate pipeline                     │
+  └──────────────────────────────────────────────────────────────────┘
+
+  .twb / .twbx                              Tableau Server (MCP)
+       │                                            │
+       └──────────────────┬─────────────────────────┘
+                          ▼
+                    ┌───────────┐
+                    │  ingest   │  deterministic XML parse
+                    │           │  → raw_inventory
+                    │           │  → semantic_graph
+                    └─────┬─────┘
+                          │
+                          ▼
+                    ┌───────────┐
+                    │  analyze  │  LLM ReAct loop
+                    │           │  → EnrichedSemanticModel
+                    │           │  → reasoning_log
+                    └─────┬─────┘
+                          │
+                          ▼
+                    ┌───────────┐
+                    │  decide   │  classify high-risk fields
+                    │           │  → decision_log
+                    │           │  → unsupported_features
+                    └─────┬─────┘
+                          │
+              ┌───────────┴────────────┐
+              │ stop_after = "analyze"?│
+              └───────────┬────────────┘
+                  yes ◄───┘    │ no
+                  │            ▼
+                 END     ┌───────────┐
+                         │ generate  │  LLM ReAct loop
+                         │           │  → .lkml files
+                         │           │  → migration_plan
+                         └─────┬─────┘
+                               │
+                               ▼
+                         ┌───────────┐
+                         │ validate  │  deterministic checks
+                         │           │  syntax · duplicates
+                         │           │  secrets · audit coverage
+                         └─────┬─────┘
+                               │
+              ┌────────────────┴───────────────────┐
+              │  needs_refinement AND retries < 2?  │
+              └────────────────┬───────────────────┘
+                   yes ◄───────┘    │ no
+                    │               ▼
+                    │              END
+                    │
+                    └──────► generate  (refinement loop, max 2 retries)
+```
+
+- **ingest** — deterministic XML parsing of `.twb` / `.twbx` files; builds raw inventory and semantic graph.
+- **analyze** — LLM-driven ReAct loop; enriches fields with LookML types, SQL, labels, confidence scores, and relationships. Produces an `EnrichedSemanticModel` (Pydantic schema).
+- **decide** — classifies high-risk fields, logs decisions, flags unsupported features.
+- **generate** — LLM-driven ReAct loop; writes `.lkml` files using the enriched model and a curated knowledge base.
+- **validate** — deterministic checks (syntax, duplicates, secret-leak detection, audit coverage); triggers refinement if needed.
+
+The LLM is injected via `state["config"]["llm"]` for testability. Tools are scoped per-invocation via closures (no global state).
 
 ## Installation
 
@@ -8,11 +77,15 @@ A POC tool for migrating Tableau workbooks (`.twb` / `.twbx`) to LookML.
 pip install -e ".[dev]"
 ```
 
+Requires Python ≥ 3.12.
+
 ## Environment Variables
 
 | Variable | Required | Description |
 |---|---|---|
 | `OPENAI_API_KEY` | Only for LLM-assisted features | OpenAI API key. Never logged or emitted to any output file. |
+
+Copy `.env.example` to `.env` and fill in values.
 
 ## CLI Usage
 
@@ -22,13 +95,21 @@ pip install -e ".[dev]"
 tableau-migrate analyze <input.twb> --output <dir>
 ```
 
-Runs the LangGraph agent graph through the ingest and analyze phases, then writes:
+Runs the graph through `ingest → analyze → decide`, then writes:
 - `<dir>/inventory.json`
 - `<dir>/normalized_semantic_model.json`
 - `<dir>/semantic_graph.json`
 - `<dir>/reports/` (report stubs)
 
 ### migrate — full pipeline
+
+Three **input modes** control where workbook data comes from:
+
+| `--input-mode` | Description |
+|---|---|
+| `offline` (default) | Reads from a local `.twb` / `.twbx` file |
+| `live` | Connects to a live Tableau Server via MCP |
+| `both` | Local file + live Tableau Server |
 
 **Auto mode** (no human input required):
 ```bash
@@ -43,6 +124,14 @@ tableau-migrate migrate <input.twb> --target lookml --mode assisted --output <di
 If paused (exit code 2), pending decision requests are written under `<dir>/decisions/pending/`.
 Resume by supplying responses and re-running; the LangGraph checkpoint restores execution state.
 
+**Live / Tableau Server mode:**
+```bash
+tableau-migrate migrate --input-mode live \
+  --server https://your-server \
+  --pat-name <pat> --pat-value <value> \
+  --target lookml --output <dir>
+```
+
 Optional config file override:
 ```bash
 tableau-migrate migrate <input.twb> --target lookml --output <dir> --config config.yaml
@@ -56,13 +145,25 @@ tableau-migrate validate <dir>
 
 Writes `<dir>/reports/validation_report.md`.
 
+### serve — start the FastAPI backend
+
+```bash
+tableau-migrate serve --output-dir ./output
+# or: make serve
+```
+
+Use `--port` and `--open` to customise:
+```bash
+tableau-migrate serve --output-dir ./output --port 9000 --open
+```
+
 ## Exit Codes
 
 | Code | Meaning |
 |---|---|
 | 0 | Success |
 | 2 | Paused for decision (assisted mode) |
-| 3 | Configuration error (e.g. unsupported `--target`) |
+| 3 | Configuration error (e.g. unsupported `--target` or `--input-mode`) |
 | 4 | Ingestion / parse error |
 | 5 | Validation failure |
 
@@ -91,8 +192,7 @@ A successful `migrate` run produces:
 
 ## Web UI
 
-tableau-migrate includes a web UI for uploading workbooks, monitoring live
-migration progress, and exploring results interactively.
+tableau-migrate includes a Next.js web UI for uploading workbooks, monitoring live migration progress, and exploring results interactively.
 
 ### Start the full stack
 
@@ -100,8 +200,7 @@ Run in two terminals:
 
 ```bash
 # Terminal 1 — FastAPI backend (port 8000)
-tableau-migrate serve --output-dir ./output
-# or: make serve
+make serve
 
 # Terminal 2 — Next.js UI (port 3000, proxies /api and /ws to :8000)
 make ui-dev
@@ -109,22 +208,54 @@ make ui-dev
 
 Then open `http://localhost:3000` in your browser.
 
-Use `--port` and `--open` on the serve command:
-
-```bash
-tableau-migrate serve --output-dir ./output --port 9000 --open
-```
-
 ### Build the frontend
 
 ```bash
 make ui-build   # outputs to ui/.next/
 ```
 
+### API endpoints
+
+The FastAPI backend exposes:
+
+| Method | Path | Description |
+|---|---|---|
+| `POST` | `/api/migrations` | Start a new migration run |
+| `GET` | `/api/migrations/{id}` | Get run status and metadata |
+| `GET` | `/api/artifacts/{id}` | List or download output artifacts |
+| `GET` | `/api/fields/{id}` | Browse enriched field mappings |
+| `GET/POST` | `/api/decisions/{id}` | Read / respond to pending human decisions |
+| `WS` | `/ws/{id}` | WebSocket stream of live run events |
+
+## Audit and Safety
+
+See [`docs/AUDIT_AND_SAFETY.md`](docs/AUDIT_AND_SAFETY.md) for full details. Key properties:
+
+- Sensitive field keys (`password`, `token`, `api_key`, `server`, etc.) are stripped before any LLM call.
+- Every LLM call appends a record to `llm/llm_audit_log.json` (provider, model, decision, confidence, reasoning — never raw secrets).
+- LLM output is always treated as an unverified suggestion; deterministic validators act as safety gates.
+- Validation checks for secret leaks in every report file before marking a run as passed.
+
+## Testing
+
+```bash
+make test              # all tests
+make test-ci           # exclude llm-marked tests (no API key required)
+make test-unit         # unit tests only
+make test-integration  # integration tests only (uses fixture .twb files)
+```
+
+Test markers:
+
+| Marker | Description |
+|---|---|
+| `unit` | Fast, no network, no LLM |
+| `integration` | End-to-end using fixture files |
+| `llm` | Calls the real OpenAI API (requires `OPENAI_API_KEY`) |
+
 ## Out-of-scope Features
 
-The following Tableau constructs are **not migrated to LookML** in this POC
-and will be documented in `reports/unsupported_features.md`:
+The following Tableau constructs are **not migrated to LookML** and will be documented in `reports/unsupported_features.md`:
 
 - Table calculations (`WINDOW_SUM`, `RUNNING_TOTAL`, `RANK`, `INDEX`, etc.)
 - LOD expressions (`{FIXED ...}`, `{INCLUDE ...}`, `{EXCLUDE ...}`)
@@ -132,7 +263,7 @@ and will be documented in `reports/unsupported_features.md`:
 - Set actions and set-based filters
 - Custom SQL data sources requiring manual review
 - Cross-datasource joins
-- `dbt` as a migration target (not supported in this POC)
+- `dbt` as a migration target
 
 ## Sample Config (`config.yaml`)
 
