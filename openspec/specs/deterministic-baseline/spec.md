@@ -2,7 +2,7 @@
 
 ### Requirement: Build deterministic baseline from raw inventory
 
-The system SHALL produce a valid `EnrichedSemanticModel`-compatible dict from a single datasource dict in `raw_inventory` using only deterministic pipelines — no LLM calls. The baseline SHALL always contain at least one view with all fields from the datasource. When the datasource or its sibling datasources contain parameters, the baseline SHALL pass parameter context to the formula translator and include parameter metadata in the field schema.
+The system SHALL produce a valid `EnrichedSemanticModel`-compatible dict from a single datasource dict in `raw_inventory` using only deterministic pipelines — no LLM calls. The baseline SHALL always contain at least one view with all fields from the datasource. When the datasource or its sibling datasources contain parameters, the baseline SHALL pass parameter context to the formula translator and include parameter metadata in the field schema. **When a field is classified as `lod_expression` and matches the simple FIXED LOD parser, the baseline SHALL emit additional derived-table views and relationships, and reclassify the original field as a dimension referencing the derived table.**
 
 #### Scenario: Plain fields are classified deterministically
 - **WHEN** a datasource contains plain fields with role and datatype metadata
@@ -45,8 +45,16 @@ The system SHALL produce a valid `EnrichedSemanticModel`-compatible dict from a 
 - **THEN** `lookml_type` is `"dimension_group"` and `timeframes` is `["raw", "date", "week", "month", "quarter", "year"]`
 
 #### Scenario: Output validates against EnrichedSemanticModel schema
-- **WHEN** the baseline builder returns a dict
+- **WHEN** the baseline builder returns a dict (including derived-table views from FIXED LODs)
 - **THEN** it successfully validates as `EnrichedSemanticModel(**result)` without errors
+
+#### Scenario: Simple FIXED LOD expands baseline to multi-view output
+- **WHEN** a calculated field is `{FIXED [Customer ID] : SUM([Sales])}` and matches the simple FIXED LOD parser
+- **THEN** the baseline output contains additional views (derived tables) and relationships, and the original field is reclassified as `lookml_type="dimension"` with `confidence=1.0`
+
+#### Scenario: Non-matching LOD retains derived_table type for LLM
+- **WHEN** a calculated field is `SUM([Sales]) / {FIXED [Region] : SUM([Sales])}` (embedded LOD, does not match parser)
+- **THEN** the field retains `lookml_type="derived_table"`, `needs_human_review=True`, `confidence=0.0`
 
 #### Scenario: No LLM calls are made
 - **WHEN** the baseline builder is invoked

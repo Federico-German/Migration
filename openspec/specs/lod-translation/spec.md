@@ -36,10 +36,15 @@ The system SHALL classify formulas containing `{FIXED ...}`, `{INCLUDE ...}`, or
 
 ### Requirement: Baseline maps lod_expression to derived_table lookml_type
 
-The system SHALL map the `lod_expression` classification category to `lookml_type="derived_table"` with `needs_human_review=True` in the deterministic baseline.
+The system SHALL map the `lod_expression` classification category to `lookml_type="derived_table"` with `needs_human_review=True` in the deterministic baseline **unless** the field matches the simple FIXED LOD parser, in which case it is reclassified as a dimension with `confidence=1.0` and `needs_human_review=False`.
 
-#### Scenario: LOD field in baseline has derived_table type
-- **GIVEN** a field classified as `lod_expression`
+#### Scenario: Simple FIXED LOD field in baseline is reclassified as dimension
+- **GIVEN** a field classified as `lod_expression` with formula `{FIXED [Customer ID] : SUM([Sales])}`
+- **WHEN** `build_deterministic_baseline()` processes the field
+- **THEN** the output field has `lookml_type="dimension"`, `needs_human_review=False`, and `confidence=1.0`
+
+#### Scenario: Non-matching LOD field in baseline has derived_table type
+- **GIVEN** a field classified as `lod_expression` with an embedded LOD formula
 - **WHEN** `build_deterministic_baseline()` processes the field
 - **THEN** the output field has `lookml_type="derived_table"` and `needs_human_review=True`
 
@@ -96,16 +101,31 @@ The system SHALL allow the LLM generate phase to write LookML view files contain
 
 ### Requirement: Deterministic path does not emit LOD LookML
 
-The system SHALL NOT emit LookML for LOD fields when running without LLM (`--mode deterministic`). LOD fields remain `needs_human_review` with a descriptive reason.
+The system SHALL NOT emit LookML for LOD fields when running without LLM (`--mode deterministic`) **EXCEPT** for simple FIXED LODs that match the deterministic parser. Simple FIXED LODs that match `parse_simple_fixed_lod()` SHALL produce derived-table views, relationships, and reclassified dimension fields deterministically. Non-matching LOD fields remain `needs_human_review` with a descriptive reason.
 
-#### Scenario: Deterministic renderer skips derived_table fields
-- **GIVEN** a field with `lookml_type="derived_table"` in the deterministic renderer
+#### Scenario: Simple FIXED LOD is handled deterministically
+- **GIVEN** a field with formula `{FIXED [Customer ID] : SUM([Sales])}` in deterministic mode
+- **WHEN** the baseline builder processes the field
+- **THEN** a derived-table view is created, a relationship is added, and the field is reclassified as a dimension with `confidence=1.0` and `needs_human_review=False`
+
+#### Scenario: Complex LOD still skipped by deterministic renderer
+- **GIVEN** a field with formula `SUM([Sales]) / {FIXED [Region] : SUM([Sales])}` in deterministic mode
 - **WHEN** `render_view()` processes the field
 - **THEN** the field is excluded from the output (added to `excluded_fields`)
 
-#### Scenario: Deterministic translator still rejects LOD
+#### Scenario: INCLUDE LOD still skipped by deterministic renderer
+- **GIVEN** a field with `lookml_type="derived_table"` originating from an INCLUDE LOD
+- **WHEN** `render_view()` processes the field
+- **THEN** the field is excluded from the output (added to `excluded_fields`)
+
+#### Scenario: Simple FIXED LOD produces supported result in translate_formula
 - **GIVEN** a formula `{FIXED [Customer ID] : SUM([Sales])}`
-- **WHEN** `translate_formula()` is called (deterministic path)
+- **WHEN** `translate_formula()` is called
+- **THEN** the result has `status="supported"` and `sql_candidate` contains `SELECT customer_id, SUM(sales) ...`
+
+#### Scenario: Embedded LOD still rejected by translate_formula
+- **GIVEN** a formula `SUM([Sales]) / {FIXED [Region] : SUM([Sales])}`
+- **WHEN** `translate_formula()` is called
 - **THEN** the result has `status="needs_human_review"` and `sql_candidate=None`
 
 ## MODIFIED Requirements

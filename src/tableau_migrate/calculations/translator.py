@@ -4,6 +4,10 @@ from __future__ import annotations
 import re
 
 from tableau_migrate.calculations.translation_result import TranslationResult
+from tableau_migrate.calculations.lod_translator import (
+    parse_simple_fixed_lod,
+    generate_lod_sql,
+)
 
 # Sentinel patched in tests to detect accidental LLM calls
 _llm_provider = None
@@ -167,8 +171,17 @@ def translate_formula(
             llm_suggestion=llm_suggestion,
         )
 
-    # --- Hard-reject: LOD expressions ---
+    # --- LOD expressions: simple FIXED handled deterministically ---
     if _LOD_RE.search(stripped):
+        parsed_lod = parse_simple_fixed_lod(stripped)
+        if parsed_lod is not None:
+            sql = generate_lod_sql(parsed_lod, parent_view="derived")
+            return TranslationResult(
+                status="supported",
+                sql_candidate=sql,
+                is_high_risk=False,
+                reason="Simple FIXED LOD translated deterministically.",
+            )
         return TranslationResult(
             status="needs_human_review",
             sql_candidate=None,

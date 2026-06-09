@@ -8,10 +8,17 @@ from __future__ import annotations
 
 from typing import Any, Optional
 
+from tableau_migrate.calculations.lod_translator import (
+    LodParseResult,
+    _agg_alias,
+    generate_lod_sql,
+    generate_lod_view_name,
+    parse_simple_fixed_lod,
+)
 from tableau_migrate.calculations.translator import translate_formula
-from tableau_migrate.lookml.agg_utils import _has_aggregate_function
 from tableau_migrate.classification.rules import classify_field
 from tableau_migrate.inventory.models import DatasourceInventory
+from tableau_migrate.lookml.agg_utils import _has_aggregate_function
 from tableau_migrate.semantic.models import NormalizedDatasource, NormalizedField
 from tableau_migrate.semantic.normalize import normalize_identifier
 
@@ -230,6 +237,76 @@ def _strip_brackets(name: str) -> str:
     return name
 
 
+def _build_lod_derived_view(
+    parsed: LodParseResult,
+    view_name: str,
+    parent_view: str,
+    source_datasource: str,
+) -> dict[str, Any]:
+    """Build a ViewSchema-compatible dict for a FIXED LOD derived table."""
+    sql = generate_lod_sql(parsed, parent_view)
+    agg_alias = _agg_alias(parsed.aggregate_fn, parsed.measure)
+
+    dim_fields = []
+    for i, dim in enumerate(parsed.dimensions):
+        dim_fields.append({
+            "name": dim,
+            "original_name": parsed.raw_dimensions[i],
+            "lookml_type": "dimension",
+            "datatype": "string",
+            "sql": f"${{TABLE}}.{dim}",
+            "label": parsed.raw_dimensions[i],
+            "description": None,
+            "migration_risk": "low",
+            "confidence": 1.0,
+            "reasoning": "FIXED LOD dimension (deterministic pre-pass)",
+            "needs_human_review": False,
+            "formula": None,
+            "primary_key": i == 0,
+            "hidden": False,
+            "value_format_name": None,
+            "timeframes": None,
+            "measure_type": None,
+            "is_parameter": False,
+            "param_type": None,
+            "param_default": None,
+            "param_allowed_values": None,
+        })
+
+    agg_field = {
+        "name": agg_alias,
+        "original_name": agg_alias.replace("_", " ").title(),
+        "lookml_type": "dimension",
+        "datatype": "real",
+        "sql": f"${{TABLE}}.{agg_alias}",
+        "label": agg_alias.replace("_", " ").title(),
+        "description": None,
+        "migration_risk": "low",
+        "confidence": 1.0,
+        "reasoning": "FIXED LOD aggregate (deterministic pre-pass)",
+        "needs_human_review": False,
+        "formula": None,
+        "primary_key": False,
+        "hidden": False,
+        "value_format_name": None,
+        "timeframes": None,
+        "measure_type": None,
+        "is_parameter": False,
+        "param_type": None,
+        "param_default": None,
+        "param_allowed_values": None,
+    }
+
+    return {
+        "name": view_name,
+        "source_datasource": source_datasource,
+        "sql_table_name": None,
+        "fields": dim_fields + [agg_field],
+        "hierarchies": [],
+        "_derived_table_sql": sql,
+    }
+
+
 def build_deterministic_baseline(
     ds: NormalizedDatasource,
     parameter_context: dict[str, str] | None = None,
@@ -242,6 +319,9 @@ def build_deterministic_baseline(
     Field names are taken directly from ``ds.fields`` (already
     normalized by ``normalize_inventory``); no re-normalization occurs.
 
+    Simple FIXED LOD fields are expanded deterministically into derived
+    table views and relationships before the LLM ReAct loop.
+
     Args:
         ds: A ``NormalizedDatasource`` from the ingest phase state.
 
@@ -250,6 +330,11 @@ def build_deterministic_baseline(
     """
     _params = parameter_context or {}
     field_schemas: list[dict[str, Any]] = []
+    derived_views: list[dict[str, Any]] = []
+    relationships: list[dict[str, Any]] = []
+
+    # Resolve parent view name up-front (needed for LOD SQL generation)
+    parent_view_name = normalize_identifier(ds.label or ds.name)
 
     for nf in ds.fields:
         norm_name = nf.name
@@ -271,6 +356,61 @@ def build_deterministic_baseline(
         )
 
         if nf.formula is not None:
+            # --- Deterministic FIXED LOD pre-pass ---
+            if cr.category == "lod_expression":
+                parsed_lod = parse_simple_fixed_lod(nf.formula)
+                if parsed_lod is not None:
+                    dv_name = generate_lod_view_name(
+                        parent_view_name, parsed_lod
+                    )
+                    agg_alias = _agg_alias(
+                        parsed_lod.aggregate_fn, parsed_lod.measure
+                    )
+                    join_field = ", ".join(parsed_lod.dimensions)
+                    source_ds = ds.label or ds.name
+
+                    derived_views.append(_build_lod_derived_view(
+                        parsed_lod, dv_name, parent_view_name, source_ds
+                    ))
+                    relationships.append({
+                        "left_view": parent_view_name,
+                        "right_view": dv_name,
+                        "join_field": join_field,
+                        "relationship": "many_to_one",
+                        "confidence": 1.0,
+                        "reasoning": (
+                            "Simple FIXED LOD translated deterministically."
+                        ),
+                    })
+
+                    # Reclassify original field as dimension referencing derived view
+                    field_schemas.append({
+                        "name": norm_name,
+                        "original_name": nf.label,
+                        "lookml_type": "dimension",
+                        "datatype": nf.datatype or "real",
+                        "sql": f"${{{dv_name}.{agg_alias}}}",
+                        "label": nf.label,
+                        "description": None,
+                        "migration_risk": "low",
+                        "confidence": 1.0,
+                        "reasoning": (
+                            "Simple FIXED LOD translated deterministically."
+                        ),
+                        "needs_human_review": False,
+                        "formula": nf.formula,
+                        "primary_key": False,
+                        "hidden": False,
+                        "value_format_name": None,
+                        "timeframes": None,
+                        "measure_type": None,
+                        "is_parameter": False,
+                        "param_type": None,
+                        "param_default": None,
+                        "param_allowed_values": None,
+                    })
+                    continue
+
             # Calculated field: translate formula to SQL
             tr = translate_formula(
                 nf.formula, llm_enabled=False, parameters=_params
@@ -312,8 +452,6 @@ def build_deterministic_baseline(
                 fs["primary_key"] = True
                 break
 
-    view_name = normalize_identifier(ds.label or ds.name)
-
     all_params = bool(ds.fields) and all(f.is_parameter for f in ds.fields)
     if all_params:
         sql_table_name = None
@@ -322,7 +460,7 @@ def build_deterministic_baseline(
     elif ds.table_name:
         sql_table_name = ds.table_name
     else:
-        sql_table_name = view_name
+        sql_table_name = parent_view_name
 
     hierarchy_schemas = [
         {
@@ -333,15 +471,17 @@ def build_deterministic_baseline(
         for h in ds.hierarchies
     ]
 
+    parent_view = {
+        "name": parent_view_name,
+        "source_datasource": ds.label or ds.name,
+        "sql_table_name": sql_table_name,
+        "fields": field_schemas,
+        "hierarchies": hierarchy_schemas,
+    }
+
     return {
-        "views": [{
-            "name": view_name,
-            "source_datasource": ds.label or ds.name,
-            "sql_table_name": sql_table_name,
-            "fields": field_schemas,
-            "hierarchies": hierarchy_schemas,
-        }],
-        "relationships": [],
+        "views": [parent_view] + derived_views,
+        "relationships": relationships,
         "warnings": [],
     }
 

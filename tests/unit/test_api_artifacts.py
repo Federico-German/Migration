@@ -104,13 +104,26 @@ def test_get_reports_404_on_missing(tmp_path):
 @pytest.mark.unit
 def test_get_reasoning_returns_array(tmp_path):
     run_dir = _make_run(tmp_path)
-    records = [{"field": "profit", "confidence": 0.9}]
-    (run_dir / "reasoning_log.json").write_text(json.dumps(records))
+    # Write a proper ReasoningRecord-shaped entry.  The API normalizer derives
+    # `field` from `decision` and `view` from `phase`, and stringifies
+    # `reasoning_chain` — so assert the normalized output, not raw pass-through.
+    raw_record = {
+        "phase": "analyze",
+        "decision": "profit",
+        "confidence": 0.9,
+        "reasoning_chain": ["step 1", "step 2"],
+    }
+    (run_dir / "reasoning_log.json").write_text(json.dumps([raw_record]))
 
     client = _make_client(tmp_path)
     response = client.get("/api/migrations/run-abc/reasoning")
     assert response.status_code == 200
-    assert response.json() == records
+    data = response.json()
+    assert len(data) == 1
+    assert data[0]["field"] == "profit"
+    assert data[0]["view"] == "analyze"
+    assert data[0]["confidence"] == 0.9
+    assert data[0]["reasoning_chain"] == "step 1\nstep 2"
 
 
 @pytest.mark.unit

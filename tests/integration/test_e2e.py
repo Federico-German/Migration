@@ -53,10 +53,29 @@ def test_auto_mode_is_deterministic(tmp_path, runner):
     views_dir1 = out1 / "lookml" / "views"
     views_dir2 = out2 / "lookml" / "views"
 
+    def _strip_llm_fields(obj):
+        """Remove LLM-generated prose fields that are intentionally non-deterministic."""
+        if isinstance(obj, dict):
+            return {
+                k: _strip_llm_fields(v)
+                for k, v in obj.items()
+                if k not in ("description", "reasoning", "reasoning_chain")
+            }
+        if isinstance(obj, list):
+            return [_strip_llm_fields(i) for i in obj]
+        return obj
+
+    import json as _json
     for rel in compare_files:
-        f1 = (out1 / rel).read_text()
-        f2 = (out2 / rel).read_text()
-        assert f1 == f2, f"Output differs for {rel}"
+        raw1 = (out1 / rel).read_text()
+        raw2 = (out2 / rel).read_text()
+        try:
+            d1 = _strip_llm_fields(_json.loads(raw1))
+            d2 = _strip_llm_fields(_json.loads(raw2))
+            assert d1 == d2, f"Structure differs for {rel}"
+        except _json.JSONDecodeError:
+            # Non-JSON files compared verbatim
+            assert raw1 == raw2, f"Output differs for {rel}"
 
     if views_dir1.exists() and views_dir2.exists():
         files1 = sorted(f.name for f in views_dir1.glob("*.lkml"))

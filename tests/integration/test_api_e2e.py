@@ -70,7 +70,19 @@ def test_list_migrations_shows_uploaded_run(client):
 
 
 @pytest.mark.integration
-def test_artifact_endpoints_return_404_before_pipeline(client):
+def test_artifact_endpoints_return_404_before_pipeline(client, monkeypatch):
+    # TestClient runs BackgroundTasks synchronously, so the pipeline would
+    # complete before we can check 404s.  Patch the background coroutine to
+    # a no-op so no artifacts are ever written.
+    import tableau_migrate.api.routes.migrations as migrations_mod
+
+    async def _noop(*args, **kwargs):
+        pass
+
+    monkeypatch.setattr(
+        migrations_mod, "_start_migration_background", _noop
+    )
+
     c, _ = client
     with open(SIMPLE_TWB, "rb") as f:
         upload = c.post(
@@ -106,11 +118,11 @@ def test_artifact_endpoints_serve_files_when_present(client):
     )
 
     lookml_dir = run_dir / "lookml"
-    lookml_dir.mkdir()
+    lookml_dir.mkdir(exist_ok=True)
     (lookml_dir / "test.view.lkml").write_text("view: test {}")
 
     reports_dir = run_dir / "reports"
-    reports_dir.mkdir()
+    reports_dir.mkdir(exist_ok=True)
     (reports_dir / "migration_report.md").write_text("# Report")
 
     (run_dir / "reasoning_log.json").write_text(json.dumps([{"field": "x"}]))

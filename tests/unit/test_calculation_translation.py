@@ -83,17 +83,30 @@ def test_table_calc_functions_are_unsupported(formula):
 
 
 # ---------------------------------------------------------------------------
-# 8.5  LOD expressions are detected as high-risk
+# 8.5  LOD expressions — simple FIXED is now deterministic
 # ---------------------------------------------------------------------------
 
 @pytest.mark.unit
+def test_simple_fixed_lod_is_supported():
+    """8.5 Simple FIXED LOD → status=supported with derived-table SQL."""
+    from tableau_migrate.calculations.translator import translate_formula
+
+    result = translate_formula("{FIXED [Customer Name] : SUM([Sales])}")
+    assert result.status == "supported"
+    assert result.sql_candidate is not None
+    assert "SELECT" in result.sql_candidate
+    assert "GROUP BY" in result.sql_candidate
+    assert result.is_high_risk is False
+
+
+@pytest.mark.unit
 @pytest.mark.parametrize("formula", [
-    "{FIXED [Customer Name] : SUM([Sales])}",
     "{INCLUDE [Region] : AVG([Profit])}",
     "{EXCLUDE [Category] : SUM([Sales])}",
+    "SUM([Sales]) / {FIXED [Region] : SUM([Sales])}",
 ])
-def test_lod_expressions_are_high_risk(formula):
-    """8.5 LOD expressions are detected and marked needs_human_review."""
+def test_non_simple_lod_expressions_are_high_risk(formula):
+    """8.5 INCLUDE/EXCLUDE/embedded LODs remain needs_human_review."""
     from tableau_migrate.calculations.translator import translate_formula
 
     result = translate_formula(formula)

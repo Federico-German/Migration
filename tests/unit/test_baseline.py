@@ -591,7 +591,7 @@ class TestBaselineLodExpression:
         assert result["lookml_type"] == "derived_table"
         assert result["needs_human_review"] is True
 
-    def test_baseline_lod_field_has_derived_table_type(self):
+    def test_baseline_simple_fixed_lod_reclassified_as_dimension(self):
         from tableau_migrate.agent.baseline import build_deterministic_baseline
         from tableau_migrate.semantic.models import NormalizedDatasource, NormalizedField
 
@@ -609,9 +609,10 @@ class TestBaselineLodExpression:
         )
         result = build_deterministic_baseline(ds)
         f = result["views"][0]["fields"][0]
-        assert f["lookml_type"] == "derived_table"
+        # Simple FIXED LOD is deterministically translated → dimension
+        assert f["lookml_type"] == "dimension"
 
-    def test_baseline_lod_field_has_needs_human_review(self):
+    def test_baseline_simple_fixed_lod_no_human_review(self):
         from tableau_migrate.agent.baseline import build_deterministic_baseline
         from tableau_migrate.semantic.models import NormalizedDatasource, NormalizedField
 
@@ -629,7 +630,8 @@ class TestBaselineLodExpression:
         )
         result = build_deterministic_baseline(ds)
         f = result["views"][0]["fields"][0]
-        assert f["needs_human_review"] is True
+        # Simple FIXED LOD is deterministically translated → no human review
+        assert f["needs_human_review"] is False
 
     def test_baseline_lod_field_preserves_formula(self):
         from tableau_migrate.agent.baseline import build_deterministic_baseline
@@ -671,6 +673,9 @@ class TestBaselineLodExpression:
         )
         result = build_deterministic_baseline(ds)
         model = EnrichedSemanticModel(**result)
+        # Simple FIXED LOD expands to 2 views (parent + derived table)
+        assert len(model.views) == 2
+        # Parent view has 1 field (the reclassified dimension)
         assert len(model.views[0].fields) == 1
 
 
