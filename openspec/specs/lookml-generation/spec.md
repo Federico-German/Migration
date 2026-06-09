@@ -2,7 +2,7 @@
 
 ### Requirement: Generate LookML artifacts for supported objects
 
-The system SHALL generate initial LookML files including a model file, one or more view files, explore definitions, dimensions, measures, date dimension groups, and parameter blocks for supported semantic objects.
+The system SHALL generate initial LookML files including a model file, one or more view files, explore definitions, dimensions, measures, date dimension groups, parameter blocks, and bin/tier dimensions for supported semantic objects.
 
 #### Scenario: Data source produces a view file
 - **WHEN** a table-like data source is processed
@@ -39,6 +39,18 @@ The system SHALL generate initial LookML files including a model file, one or mo
 #### Scenario: Liquid tags are preserved during field-reference substitution
 - **WHEN** a SQL candidate contains `{% parameter name %}` liquid tags alongside bare column refs
 - **THEN** `_tableau_refs_to_lookml()` converts bare column refs to `${field}` syntax but leaves `{% ... %}` content unchanged
+
+#### Scenario: Static bin field renders as tier dimension
+- **WHEN** a field has `calculation_class="bin"` with `bin_size=5297` and `bin_peg=0`
+- **THEN** the view file contains a `dimension:` block with `type: tier`, a `tiers:` list computed from the bin size, `style: integer`, and `sql:` referencing the source column derived from the field's formula
+
+#### Scenario: Dynamic bin field renders with liquid parameter SQL
+- **WHEN** a field has `calculation_class="bin"` with `bin_size_parameter` resolving to a known parameter name
+- **THEN** the view file contains a `dimension:` block with `type: number` and `sql:` using `FLOOR(... / {% parameter <name> %}) * {% parameter <name> %}`
+
+#### Scenario: Renderer handles "parameter" lookml_type gracefully
+- **WHEN** a field in the semantic model has `lookml_type="parameter"` and `is_parameter=True`
+- **THEN** the renderer emits a `parameter:` block (via `is_parameter` check) and does not emit a `dimension:` or `measure:` block
 
 ### Requirement: Exclude unsupported items from valid LookML
 

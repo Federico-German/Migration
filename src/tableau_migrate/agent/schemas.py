@@ -18,6 +18,7 @@ LookMLType = Literal[
     "dimension_group",
     "derived_table",
     "unsupported",
+    "parameter",
 ]
 
 

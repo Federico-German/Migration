@@ -18,6 +18,14 @@ The workbook name SHALL NOT be derived from the `source-build` attribute, which 
 - **WHEN** a workbook containing one or more worksheets is processed
 - **THEN** every worksheet appears in the inventory with its name and parent workbook reference
 
+#### Scenario: Worksheet field usage tracks per-datasource provenance
+- **WHEN** a worksheet has multiple `<datasource-dependencies>` elements referencing different datasources
+- **THEN** the inventory records which fields belong to which datasource, preserving the per-dependency association rather than mixing all fields into one flat list
+
+#### Scenario: Fields from different datasource dependencies are not conflated
+- **WHEN** a worksheet references fields from both `Attrition data` and `Parameters` datasources
+- **THEN** the `Attrition data` fields are attributed to `Attrition data` and the `Parameters` fields are attributed to `Parameters`
+
 #### Scenario: Data sources are listed
 - **WHEN** a workbook containing one or more data sources is processed
 - **THEN** every data source appears in the inventory with name, connection details (redaction not yet applied at this stage), referenced tables, and when available: `db_schema` and `table_name` extracted from `<relation type="table">` elements
@@ -79,6 +87,26 @@ Zones with a `type-v2` attribute (e.g. `filter`, `text`, `title`, `color`, `layo
 #### Scenario: Workbook name never uses source-build
 - **WHEN** the `<workbook>` element has `source-build="2023.1.0"` and no `caption` attribute and the file is named `sales_report.twb`
 - **THEN** `workbook_name` is `"sales_report"`, not `"2023.1.0"`
+
+### Requirement: Backfill datasource fields from worksheet usage respects datasource boundaries
+
+The system SHALL backfill missing datasource fields from worksheet usage data. When a worksheet references fields across multiple datasources, the backfill SHALL add each field ONLY to the datasource it was declared under in the worksheet's `<datasource-dependencies>`, not to whichever datasource appears first.
+
+#### Scenario: Backfill adds fields to correct datasource
+- **WHEN** a worksheet references `[Age]` under `<datasource-dependencies datasource="Attrition data">` and `[Age (bin) Parameter]` under `<datasource-dependencies datasource="Parameters">`
+- **THEN** `[Age]` is backfilled only to `Attrition data` and `[Age (bin) Parameter]` is backfilled only to `Parameters`
+
+#### Scenario: Backfill does not cross-contaminate datasources
+- **WHEN** a worksheet has dependencies on two datasources and the Parameters datasource contains only one parameter field
+- **THEN** the Parameters datasource does NOT receive any fields from the other datasource after backfill
+
+#### Scenario: Backfill still adds missing fields
+- **WHEN** a datasource has a live connection and worksheets reference fields not declared as `<column>` elements in the datasource
+- **THEN** those fields are added to the correct datasource's field list with a warning
+
+#### Scenario: Existing behavior for single-datasource worksheets is preserved
+- **WHEN** a worksheet references only one datasource
+- **THEN** backfill behavior is identical to the current implementation
 
 ### Requirement: Tolerate missing optional metadata
 

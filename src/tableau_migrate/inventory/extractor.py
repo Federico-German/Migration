@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import re
 from pathlib import Path
-from typing import List
+from typing import Dict, List
 from xml.etree.ElementTree import Element
 
 from tableau_migrate.tableau_parser.document import TableauDocument
@@ -108,6 +108,9 @@ def _extract_datasources(
             if calc_el is not None:
                 formula = calc_el.get("formula") or ""
                 referenced = _extract_field_references(formula)
+                calc_class = calc_el.get("class")
+                bin_size_raw = calc_el.get("size")
+                bin_peg_raw = calc_el.get("peg")
                 calculated_fields.append(
                     CalculatedFieldInventory(
                         name=col_name,
@@ -117,6 +120,16 @@ def _extract_datasources(
                         formula=formula,
                         referenced_fields=referenced,
                         aggregation=aggregation,
+                        calculation_class=calc_class,
+                        bin_size=(
+                            float(bin_size_raw)
+                            if bin_size_raw is not None else None
+                        ),
+                        bin_size_parameter=calc_el.get("size-parameter"),
+                        bin_peg=(
+                            float(bin_peg_raw)
+                            if bin_peg_raw is not None else None
+                        ),
                     )
                 )
             else:
@@ -169,34 +182,59 @@ def _extract_worksheets(
     for ws_el in ws_container.findall("worksheet"):
         ws_name = ws_el.get("name") or ""
 
-        used_fields: List[FieldRef] = []
+        fields_by_datasource: Dict[str, List[FieldRef]] = {}
         datasource_name: str | None = None
 
         view_el = ws_el.find(".//view")
         if view_el is not None:
             ds_dep_els = view_el.findall("datasource-dependencies")
             for dep_el in ds_dep_els:
+                dep_ds_name = dep_el.get("datasource") or ""
                 if datasource_name is None:
-                    datasource_name = dep_el.get("datasource")
+                    datasource_name = dep_ds_name
+
+                # Build a derivation map from <column-instance> elements:
+                # column-instance has column='[Age]' derivation='Avg'
+                col_instance_derivation: Dict[str, str] = {}
+                for ci_el in dep_el.findall("column-instance"):
+                    col_ref = ci_el.get("column") or ""
+                    deriv = ci_el.get("derivation")
+                    if col_ref and deriv and deriv.lower() != "none":
+                        col_instance_derivation[col_ref] = deriv
+
+                dep_fields: List[FieldRef] = []
                 for col_el in dep_el.findall("column"):
                     col_name = col_el.get("name") or ""
-                    used_fields.append(
+                    # <column derivation=...> takes precedence; fall back to
+                    # <column-instance> derivation for the same column name
+                    derivation = (
+                        col_el.get("derivation")
+                        or col_instance_derivation.get(col_name)
+                    )
+                    dep_fields.append(
                         FieldRef(
                             name=col_name,
                             datatype=col_el.get("datatype"),
                             role=col_el.get("role"),
+                            derivation=derivation,
                         )
                     )
+                if dep_ds_name:
+                    fields_by_datasource[dep_ds_name] = dep_fields
 
+        # Build flat list for analytics feature detection
+        all_fields: List[FieldRef] = [
+            f for fs in fields_by_datasource.values() for f in fs
+        ]
         analytics_features = _detect_analytics_features(
-            ws_el, used_fields
+            ws_el, all_fields
         )
 
         result.append(
             WorksheetInventory(
                 name=ws_name,
                 datasource_name=datasource_name,
-                used_fields=used_fields,
+                fields_by_datasource=fields_by_datasource,
                 analytics_features=analytics_features,
             )
         )
@@ -298,39 +336,70 @@ def _backfill_fields_from_worksheets(
     <datasource-dependencies>.  This function adds any worksheet-used
     fields that are missing from the datasource's field list.
 
+    Uses per-datasource provenance from ``fields_by_datasource`` so
+    that fields are backfilled only to their owning datasource.
+    Also enriches existing fields with ``aggregation`` from worksheet
+    ``derivation`` when the field's aggregation is currently ``None``.
+
     Mutates ``datasources`` in-place (replaces entries).
     """
     ds_by_name = {ds.name: (i, ds) for i, ds in enumerate(datasources)}
 
     for ws in worksheets:
-        if not ws.datasource_name or ws.datasource_name not in ds_by_name:
-            continue
-        idx, ds = ds_by_name[ws.datasource_name]
-        existing_names = {f.name for f in ds.fields}
-        # Also exclude calculated fields and parameters
-        existing_names |= {c.name for c in ds.calculated_fields}
-        existing_names |= {p.name for p in ds.parameters}
+        # Iterate per-datasource field provenance map
+        for dep_ds_name, dep_fields in ws.fields_by_datasource.items():
+            if dep_ds_name not in ds_by_name:
+                continue
+            idx, ds = ds_by_name[dep_ds_name]
+            existing_names = {f.name for f in ds.fields}
+            # Also exclude calculated fields and parameters
+            existing_names |= {c.name for c in ds.calculated_fields}
+            existing_names |= {p.name for p in ds.parameters}
 
-        new_fields: List[FieldRef] = []
-        for wf in ws.used_fields:
-            if wf.name not in existing_names:
-                existing_names.add(wf.name)
-                new_fields.append(wf)
+            new_fields: List[FieldRef] = []
+            updated_fields: List[FieldRef] = list(ds.fields)
 
-        if new_fields:
-            added_names = ", ".join(
-                f.name.strip("[]") for f in new_fields
-            )
-            warnings.append(
-                f"Data source {ds.name!r}: backfilled "
-                f"{len(new_fields)} field(s) from worksheet "
-                f"usage ({added_names})."
-            )
-            replaced = ds.model_copy(
-                update={"fields": list(ds.fields) + new_fields}
-            )
-            datasources[idx] = replaced
-            ds_by_name[ws.datasource_name] = (idx, replaced)
+            for wf in dep_fields:
+                if wf.name not in existing_names:
+                    existing_names.add(wf.name)
+                    # Backfill without derivation (use as plain FieldRef)
+                    new_fields.append(FieldRef(
+                        name=wf.name,
+                        datatype=wf.datatype,
+                        role=wf.role,
+                    ))
+                else:
+                    # Enrich existing field aggregation from derivation
+                    # when aggregation is currently None
+                    if wf.derivation is not None:
+                        updated_fields = [
+                            (
+                                f.model_copy(
+                                    update={"aggregation": wf.derivation}
+                                )
+                                if f.name == wf.name
+                                and f.aggregation is None
+                                else f
+                            )
+                            for f in updated_fields
+                        ]
+
+            if new_fields:
+                added_names = ", ".join(
+                    f.name.strip("[]") for f in new_fields
+                )
+                warnings.append(
+                    f"Data source {ds.name!r}: backfilled "
+                    f"{len(new_fields)} field(s) from worksheet "
+                    f"usage ({added_names})."
+                )
+
+            if new_fields or updated_fields != list(ds.fields):
+                replaced = ds.model_copy(
+                    update={"fields": updated_fields + new_fields}
+                )
+                datasources[idx] = replaced
+                ds_by_name[dep_ds_name] = (idx, replaced)
 
 
 def _extract_relation_metadata(

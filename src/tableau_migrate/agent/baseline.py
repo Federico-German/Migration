@@ -12,7 +12,7 @@ from tableau_migrate.calculations.translator import translate_formula
 from tableau_migrate.lookml.agg_utils import _has_aggregate_function
 from tableau_migrate.classification.rules import classify_field
 from tableau_migrate.inventory.models import DatasourceInventory
-from tableau_migrate.semantic.models import NormalizedDatasource
+from tableau_migrate.semantic.models import NormalizedDatasource, NormalizedField
 from tableau_migrate.semantic.normalize import normalize_identifier
 
 
@@ -259,6 +259,11 @@ def build_deterministic_baseline(
             field_schemas.append(_build_parameter_field_dict(nf))
             continue
 
+        # Bin fields: emit bin-specific metadata without formula translation
+        if nf.calculation_class == "bin":
+            field_schemas.append(_build_bin_field_dict(nf, _params))
+            continue
+
         cr = classify_field(nf, llm_enabled=False)
         mapping = map_category_to_lookml(
             cr.category, nf.datatype,
@@ -341,12 +346,65 @@ def build_deterministic_baseline(
     }
 
 
+def _build_bin_field_dict(
+    nf: NormalizedField,
+    parameter_context: dict[str, str],
+) -> dict[str, Any]:
+    """Build a FieldSchema-compatible dict for a bin NormalizedField."""
+    if nf.bin_size_parameter is not None:
+        # Dynamic bin: liquid SQL using FLOOR/parameter
+        param_name = normalize_identifier(
+            _strip_brackets(nf.bin_size_parameter.split(".")[-1])
+        )
+        source = normalize_identifier(
+            _strip_brackets(nf.formula or nf.name)
+        )
+        sql = (
+            f"FLOOR(${{TABLE}}.{source} / "
+            f"{{% parameter {param_name} %}}) * "
+            f"{{% parameter {param_name} %}}"
+        )
+    else:
+        source = normalize_identifier(
+            _strip_brackets(nf.formula or nf.name)
+        )
+        sql = f"${{TABLE}}.{source}"
+
+    return {
+        "name": nf.name,
+        "original_name": nf.label,
+        "lookml_type": "dimension",
+        "datatype": nf.datatype or "integer",
+        "sql": sql,
+        "label": nf.label,
+        "description": None,
+        "migration_risk": "low",
+        "confidence": 1.0,
+        "reasoning": "bin",
+        "needs_human_review": False,
+        "formula": nf.formula,
+        "primary_key": False,
+        "hidden": False,
+        "value_format_name": None,
+        "timeframes": None,
+        "measure_type": None,
+        "is_parameter": False,
+        "param_type": None,
+        "param_default": None,
+        "param_allowed_values": None,
+        "calculation_class": nf.calculation_class,
+        "bin_size": nf.bin_size,
+        "bin_size_parameter": nf.bin_size_parameter,
+        "bin_peg": nf.bin_peg,
+    }
+
+
 def _build_parameter_field_dict(nf: NormalizedDatasource) -> dict[str, Any]:
     """Build a FieldSchema-compatible dict for a parameter NormalizedField."""
     return {
         "name": nf.name,
         "original_name": nf.label,
-        "lookml_type": "dimension",
+        "lookml_type": "parameter",
         "datatype": nf.datatype or "string",
         "sql": None,
         "label": nf.label,

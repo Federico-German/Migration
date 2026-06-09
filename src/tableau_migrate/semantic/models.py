@@ -22,6 +22,10 @@ class NormalizedField(BaseModel):
     param_allowed_values: Optional[List[str]] = None
     param_range: Optional[Dict[str, Any]] = None
     original_tableau_name: Optional[str] = None
+    calculation_class: Optional[str] = None
+    bin_size: Optional[float] = None
+    bin_size_parameter: Optional[str] = None
+    bin_peg: Optional[float] = None
 
     model_config = {"frozen": True}
 

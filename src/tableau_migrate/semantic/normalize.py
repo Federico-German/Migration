@@ -203,6 +203,10 @@ def _normalize_datasources(
                     formula=raw_c.formula,
                     referenced_fields=raw_c.referenced_fields,
                     aggregation=raw_c.aggregation,
+                    calculation_class=raw_c.calculation_class,
+                    bin_size=raw_c.bin_size,
+                    bin_size_parameter=raw_c.bin_size_parameter,
+                    bin_peg=raw_c.bin_peg,
                 )
             )
 

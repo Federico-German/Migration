@@ -539,3 +539,46 @@ def test_analyze_output_files_exist_after_graph_path(
     assert (tmp_path / "inventory.json").exists()
     assert (tmp_path / "normalized_semantic_model.json").exists()
     assert (tmp_path / "semantic_graph.json").exists()
+
+
+# ---------------------------------------------------------------------------
+# 2.3 RED: build_result maps lookml_type="parameter" correctly
+# ---------------------------------------------------------------------------
+
+@pytest.mark.unit
+def test_build_result_parameter_field_mapping(tmp_path):
+    """2.3 Parameter fields must map to target_lookml_object='parameter',
+    classification='parameter', status='mapped'."""
+    from tableau_migrate.cli import build_result
+
+    final_state = {
+        "semantic_model": {
+            "views": [{
+                "name": "parameters",
+                "fields": [{
+                    "name": "age_bin_parameter",
+                    "original_name": "Age (bin) Parameter",
+                    "lookml_type": "parameter",
+                    "confidence": 1.0,
+                    "is_parameter": True,
+                }],
+            }],
+        },
+        "raw_inventory": {},
+        "normalized_model": "",
+        "semantic_graph_json": "",
+        "decision_log": [],
+        "unsupported_features": [],
+    }
+    result = build_result(final_state, tmp_path)
+    assert len(result.field_mappings) == 1
+    fm = result.field_mappings[0]
+    assert fm["target_lookml_object"] == "parameter", (
+        f"Expected 'parameter', got {fm['target_lookml_object']!r}"
+    )
+    assert fm["classification"] == "parameter", (
+        f"Expected 'parameter', got {fm['classification']!r}"
+    )
+    assert fm["status"] == "mapped", (
+        f"Expected 'mapped', got {fm['status']!r}"
+    )

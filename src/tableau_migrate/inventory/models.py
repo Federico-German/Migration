@@ -1,8 +1,8 @@
 """Pydantic models for the workbook inventory."""
 from __future__ import annotations
 
-from typing import List, Optional
-from pydantic import BaseModel, Field
+from typing import Dict, List, Optional
+from pydantic import BaseModel, Field, computed_field
 
 
 class FieldRef(BaseModel):
@@ -12,6 +12,7 @@ class FieldRef(BaseModel):
     datatype: Optional[str] = None
     role: Optional[str] = None
     aggregation: Optional[str] = None
+    derivation: Optional[str] = None
 
     model_config = {"frozen": True}
 
@@ -47,9 +48,13 @@ class CalculatedFieldInventory(BaseModel):
     caption: Optional[str] = None
     datatype: Optional[str] = None
     role: Optional[str] = None
-    formula: str
+    formula: str = ""
     referenced_fields: List[str] = Field(default_factory=list)
     aggregation: Optional[str] = None
+    calculation_class: Optional[str] = None
+    bin_size: Optional[float] = None
+    bin_size_parameter: Optional[str] = None
+    bin_peg: Optional[float] = None
 
     model_config = {"frozen": True}
 
@@ -78,8 +83,19 @@ class WorksheetInventory(BaseModel):
 
     name: str
     datasource_name: Optional[str] = None
-    used_fields: List[FieldRef] = Field(default_factory=list)
+    fields_by_datasource: Dict[str, List[FieldRef]] = Field(
+        default_factory=dict
+    )
     analytics_features: List[str] = Field(default_factory=list)
+
+    @computed_field  # type: ignore[prop-decorator]
+    @property
+    def used_fields(self) -> List[FieldRef]:
+        """Flat union of all fields across datasources (backward compat)."""
+        result: List[FieldRef] = []
+        for fields in self.fields_by_datasource.values():
+            result.extend(fields)
+        return result
 
     model_config = {"frozen": True}
 

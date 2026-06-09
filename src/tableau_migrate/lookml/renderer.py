@@ -10,6 +10,7 @@ from tableau_migrate.semantic.models import NormalizedDatasource, NormalizedFiel
 from tableau_migrate.calculations.translator import translate_formula
 from tableau_migrate.lookml.agg_utils import _has_aggregate_function
 from tableau_migrate.agent.baseline import _infer_measure_type
+from tableau_migrate.semantic.normalize import _strip_brackets, normalize_identifier
 
 # Sentinel patched in tests to detect accidental LLM calls
 _llm_provider = None
@@ -93,6 +94,11 @@ def render_view(ds: NormalizedDatasource) -> ViewArtifact:
 
     for field in ds.fields:
         if field.is_parameter:
+            continue
+        if field.calculation_class == "bin":
+            rendered = _render_bin_field(field)
+            lines.extend(rendered)
+            lines.append("")
             continue
         rendered, excl = _render_field(
             field, drill_fields_line=drill_fields_line)
@@ -223,6 +229,49 @@ def _render_field(field: NormalizedField, drill_fields_line: str = "") -> tuple[
         "  }",
     ]
     return lines, False
+
+
+def _render_bin_field(field: NormalizedField) -> List[str]:
+    """Render a bin calculated field as a LookML tier or number dimension."""
+    # Derive the source column name from formula (preferred) or field name.
+    raw_source = _strip_brackets(field.formula or field.name)
+    source = normalize_identifier(raw_source)
+
+    if field.bin_size_parameter is not None:
+        # Dynamic bin: type number + liquid SQL
+        param_name = normalize_identifier(
+            field.bin_size_parameter.split(".")[-1].strip("[]")
+        )
+        sql = (
+            f"FLOOR(${{TABLE}}.{source} / "
+            f"{{% parameter {param_name} %}}) * "
+            f"{{% parameter {param_name} %}}"
+        )
+        return [
+            f"  dimension: {field.name} {{",
+            f"    label: \"{field.label}\"",
+            "    type: number",
+            f"    sql: {sql} ;;",
+            "  }",
+        ]
+    else:
+        # Static bin: type tier
+        bin_size = field.bin_size or 1.0
+        bin_peg = field.bin_peg or 0.0
+        # Generate 6 tier boundaries starting from peg
+        tiers = [bin_peg + i * bin_size for i in range(7)]
+        tiers_str = ", ".join(
+            str(int(t)) if t == int(t) else str(t) for t in tiers
+        )
+        return [
+            f"  dimension: {field.name} {{",
+            f"    label: \"{field.label}\"",
+            "    type: tier",
+            f"    tiers: [{tiers_str}]",
+            "    style: integer",
+            f"    sql: ${{TABLE}}.{source} ;;",
+            "  }",
+        ]
 
 
 def _render_date_dimension_group(field: NormalizedField) -> List[str]:
