@@ -220,12 +220,16 @@ The FastAPI backend exposes:
 
 | Method | Path | Description |
 |---|---|---|
-| `POST` | `/api/migrations` | Start a new migration run |
-| `GET` | `/api/migrations/{id}` | Get run status and metadata |
-| `GET` | `/api/artifacts/{id}` | List or download output artifacts |
-| `GET` | `/api/fields/{id}` | Browse enriched field mappings |
-| `GET/POST` | `/api/decisions/{id}` | Read / respond to pending human decisions |
-| `WS` | `/ws/{id}` | WebSocket stream of live run events |
+| `POST` | `/api/migrations` | Upload a `.twb`/`.twbx` and start a new migration run |
+| `GET` | `/api/migrations` | List all migration runs |
+| `GET` | `/api/migrations/{id}/graph` | Semantic graph JSON |
+| `GET` | `/api/migrations/{id}/model` | Normalized semantic model JSON |
+| `GET` | `/api/migrations/{id}/lookml` | Generated `.lkml` file contents |
+| `GET` | `/api/migrations/{id}/reports` | All report files (markdown, CSV) |
+| `GET` | `/api/migrations/{id}/reasoning` | LLM reasoning log |
+| `PUT` | `/api/migrations/{id}/fields/{name}` | Update a field's LookML type |
+| `POST` | `/api/migrations/{id}/decisions` | Submit a human decision |
+| `WS` | `/ws/migrate/{id}` | WebSocket stream of live pipeline events |
 
 ## Audit and Safety
 
@@ -253,21 +257,55 @@ Test markers:
 | `integration` | End-to-end using fixture files |
 | `llm` | Calls the real OpenAI API (requires `OPENAI_API_KEY`) |
 
+The `ui/e2e/` directory contains Playwright browser tests for the web UI (`migration-flow.spec.ts`, `edge-case-twbx.spec.ts`).
+
 ## Out-of-scope Features
 
 The following Tableau constructs are **not migrated to LookML** and will be documented in `reports/unsupported_features.md`:
 
 - Table calculations (`WINDOW_SUM`, `RUNNING_TOTAL`, `RANK`, `INDEX`, etc.)
-- LOD expressions (`{FIXED ...}`, `{INCLUDE ...}`, `{EXCLUDE ...}`)
-- Parameters and parameter-driven actions
+- Nested LOD expressions (`{FIXED [A] : AVG({FIXED [B] : SUM([C])})}`)
 - Set actions and set-based filters
 - Custom SQL data sources requiring manual review
 - Cross-datasource joins
 - `dbt` as a migration target
 
+### LOD Expression Support
+
+Simple LOD expressions are supported via the LLM-assisted analyze phase (see `docs/SUPPORTED_CALCULATIONS.md` for details):
+
+| Variant | Support Level |
+|---|---|
+| `{FIXED ...}` | LLM-assisted — generates derived table view + explore join |
+| `{INCLUDE ...}` | Best-effort LLM-assisted — human review recommended |
+| `{EXCLUDE ...}` | Best-effort LLM-assisted — human review recommended |
+| Nested LODs | Unsupported — flagged for manual review |
+
+### Parameter Support
+
+Tableau parameters are extracted, classified, and rendered as LookML `parameter:` blocks with correct types and allowed values. Parameter-driven bin dimensions are rendered with Liquid templating (`{% parameter ... %}`).
+
 ## Sample Config (`config.yaml`)
 
 ```yaml
-mode: auto
-confidence_threshold: 0.75
+mode: auto                    # auto | assisted
+confidence_threshold: 0.75    # 0.0–1.0
+naming:
+  case: snake_case
+  preserve_labels: true
+defaults:
+  unsupported_behavior: document_only
+  ambiguous_field_behavior: mark_needs_review
+  divide_by_zero_behavior: nullif
+lookml:
+  model_name: migrated
+  connection_name: placeholder_connection
+llm:
+  provider: openai
+  model: gpt-4.1
+  temperature: 0
+  max_retries: 3
+  timeout_seconds: 60
 ```
+
+All keys are optional — defaults are applied for any missing values.
