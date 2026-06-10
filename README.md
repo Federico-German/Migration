@@ -1,6 +1,6 @@
 # tableau-migrate
 
-A tool for migrating Tableau workbooks (`.twb` / `.twbx`) to LookML, powered by a LangGraph agent with LLM-driven analysis and code generation.
+A tool for migrating Tableau workbooks (`.twb` / `.twbx`) and data sources (`.tds` / `.tdsx`) to LookML, powered by a LangGraph agent with LLM-driven analysis and code generation.
 
 ## Architecture
 
@@ -11,7 +11,7 @@ The migration pipeline is a **LangGraph `StateGraph`** with five nodes:
   │                     tableau-migrate pipeline                     │
   └──────────────────────────────────────────────────────────────────┘
 
-  .twb / .twbx                              Tableau Server (MCP)
+  .twb/.twbx + .tds/.tdsx (folder)         Tableau Server (MCP)
        │                                            │
        └──────────────────┬─────────────────────────┘
                           ▼
@@ -63,13 +63,56 @@ The migration pipeline is a **LangGraph `StateGraph`** with five nodes:
                     └──────► generate  (refinement loop, max 2 retries)
 ```
 
-- **ingest** — deterministic XML parsing of `.twb` / `.twbx` files; builds raw inventory and semantic graph.
+- **ingest** — deterministic XML parsing of `.twb`/`.twbx` and `.tds`/`.tdsx` files; accepts a folder or a single file; builds raw inventory, merges TDS into workbook if both are present, and produces a `NormalizedSemanticLayer` with a `source_type` of `"workbook"`, `"datasource"`, or `"combined"`.
 - **analyze** — LLM-driven ReAct loop; enriches fields with LookML types, SQL, labels, confidence scores, and relationships. Produces an `EnrichedSemanticModel` (Pydantic schema).
 - **decide** — classifies high-risk fields, logs decisions, flags unsupported features.
 - **generate** — LLM-driven ReAct loop; writes `.lkml` files using the enriched model and a curated knowledge base.
 - **validate** — deterministic checks (syntax, duplicates, secret-leak detection, audit coverage); triggers refinement if needed.
 
 The LLM is injected via `state["config"]["llm"]` for testability. Tools are scoped per-invocation via closures (no global state).
+
+## Input Files
+
+tableau-migrate accepts two types of Tableau source files:
+
+| Extension | Type | Contents |
+|---|---|---|
+| `.twb` / `.twbx` | Workbook | Dashboards, worksheets, embedded or referenced datasources |
+| `.tds` / `.tdsx` | Data Source | Connection details, field aliases, calculated fields, custom formatting, hierarchies |
+
+### Recommended: folder-based input
+
+Point the tool at a **folder** containing both file types. It will discover them automatically and produce the richest possible semantic layer:
+
+```
+input/
+  sales_report.twb      ← dashboards & worksheets
+  sales_data.tds        ← full field definitions & metadata
+```
+
+```bash
+tableau-migrate migrate input/ --target lookml --output out/
+```
+
+The ingest phase matches TDS datasources to workbook stubs by **caption** and merges field definitions, producing a `NormalizedSemanticLayer` with `source_type: "combined"`.
+
+### Single-file input (backward compatible)
+
+Passing a single `.twb`/`.twbx` file continues to work as before:
+
+```bash
+tableau-migrate migrate input.twb --target lookml --output out/
+```
+
+### Missing file warnings
+
+If only one file type is present, the tool proceeds with a warning:
+
+| Scenario | `source_type` | Warning |
+|---|---|---|
+| TWB + TDS | `combined` | — |
+| TWB only | `workbook` | No `.tds`/`.tdsx` found — field metadata may be incomplete |
+| TDS only | `datasource` | No `.twb`/`.twbx` found — no worksheets or dashboards |
 
 ## Installation
 
@@ -92,7 +135,11 @@ Copy `.env.example` to `.env` and fill in values.
 ### analyze — ingest and analyze phases only, no LookML generated
 
 ```bash
+# Single workbook file
 tableau-migrate analyze <input.twb> --output <dir>
+
+# Folder containing TWB + TDS (recommended)
+tableau-migrate analyze <input-folder/> --output <dir>
 ```
 
 Runs the graph through `ingest → analyze → decide`, then writes:
@@ -107,18 +154,22 @@ Three **input modes** control where workbook data comes from:
 
 | `--input-mode` | Description |
 |---|---|
-| `offline` (default) | Reads from a local `.twb` / `.twbx` file |
+| `offline` (default) | Reads from a local `.twb`/`.twbx` file or folder |
 | `live` | Connects to a live Tableau Server via MCP |
-| `both` | Local file + live Tableau Server |
+| `both` | Local file/folder + live Tableau Server |
 
 **Auto mode** (no human input required):
 ```bash
+# Single workbook file
 tableau-migrate migrate <input.twb> --target lookml --mode auto --output <dir>
+
+# Folder with workbook + data source (richer semantic layer)
+tableau-migrate migrate <input-folder/> --target lookml --mode auto --output <dir>
 ```
 
 **Assisted mode** (pauses for human decisions on low-confidence fields):
 ```bash
-tableau-migrate migrate <input.twb> --target lookml --mode assisted --output <dir>
+tableau-migrate migrate <input-folder/> --target lookml --mode assisted --output <dir>
 ```
 
 If paused (exit code 2), pending decision requests are written under `<dir>/decisions/pending/`.
@@ -220,7 +271,7 @@ The FastAPI backend exposes:
 
 | Method | Path | Description |
 |---|---|---|
-| `POST` | `/api/migrations` | Upload a `.twb`/`.twbx` and start a new migration run |
+| `POST` | `/api/migrations` | Upload a `.twb`/`.twbx` or `.tds`/`.tdsx` and start a new migration run |
 | `GET` | `/api/migrations` | List all migration runs |
 | `GET` | `/api/migrations/{id}/graph` | Semantic graph JSON |
 | `GET` | `/api/migrations/{id}/model` | Normalized semantic model JSON |

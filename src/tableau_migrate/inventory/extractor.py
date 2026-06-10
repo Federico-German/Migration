@@ -6,6 +6,10 @@ from pathlib import Path
 from typing import Dict, List
 from xml.etree.ElementTree import Element
 
+import copy
+import xml.etree.ElementTree as _ET
+
+from tableau_migrate.ingestion.errors import TableauParseError
 from tableau_migrate.tableau_parser.document import TableauDocument
 from tableau_migrate.inventory.models import (
     CalculatedFieldInventory,
@@ -447,3 +451,45 @@ _FIELD_REF_RE = re.compile(r"\[([^\[\]]+)\]")
 def _extract_field_references(formula: str) -> List[str]:
     """Extract Tableau field references of the form [FieldName] from a formula."""
     return list(dict.fromkeys(f"[{m}]" for m in _FIELD_REF_RE.findall(formula)))
+
+
+def extract_datasource_file(doc: TableauDocument) -> DatasourceInventory:
+    """Extract a DatasourceInventory from a standalone TDS TableauDocument.
+
+    A TDS file has a ``<datasource>`` root element (not ``<workbook>``).
+    This function wraps the root in a synthetic ``<datasources>`` container
+    and delegates to the existing :func:`_extract_datasources` logic.
+
+    Args:
+        doc: A TableauDocument whose root element is ``<datasource>``.
+
+    Returns:
+        A DatasourceInventory extracted from the TDS root.
+
+    Raises:
+        TableauParseError: If the root element is not ``<datasource>``.
+    """
+    root = doc.root
+    if root.tag != "datasource":
+        raise TableauParseError(
+            f"Expected <datasource> root element in TDS file "
+            f"{doc.source_path!r}, got <{root.tag}>."
+        )
+
+    # _extract_datasources expects a workbook-like root with a <datasources>
+    # child. Build a synthetic wrapper so we can reuse the existing logic.
+    container = _ET.Element("datasources")
+    container.append(copy.deepcopy(root))
+    workbook_wrapper = _ET.Element("workbook")
+    workbook_wrapper.append(container)
+
+    warnings: List[str] = []
+    datasources = _extract_datasources(workbook_wrapper, warnings)
+
+    if not datasources:
+        raise TableauParseError(
+            f"No datasource could be extracted from TDS file "
+            f"{doc.source_path!r}."
+        )
+
+    return datasources[0]

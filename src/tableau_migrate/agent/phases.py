@@ -12,6 +12,7 @@ import json
 import logging
 import re
 import time
+from pathlib import Path
 from typing import Any
 
 from tableau_migrate.decisions.engine import DecisionEngine, DecisionItem
@@ -28,9 +29,17 @@ from tableau_migrate.agent.tools import (
     validate_lookml_syntax,
     write_lookml_file,
 )
+from tableau_migrate.ingestion.discovery import scan_input_folder
+from tableau_migrate.ingestion.errors import NoTableauFilesError
+from tableau_migrate.ingestion.loader import load_datasource, load_workbook
+from tableau_migrate.inventory.extractor import (
+    extract_datasource_file,
+    extract_inventory,
+)
+from tableau_migrate.inventory.merge import merge_tds_into_workbook
 from tableau_migrate.inventory.models import WorkbookInventory
 from tableau_migrate.semantic.graph import build_graph as build_semantic_graph
-from tableau_migrate.semantic.models import NormalizedWorkbook
+from tableau_migrate.semantic.models import NormalizedSemanticLayer
 from tableau_migrate.semantic.normalize import normalize_inventory
 
 logger = logging.getLogger(__name__)
@@ -322,11 +331,61 @@ def _get_enrich_token_usage(
     return {"input_tokens": 0, "output_tokens": 0, "total_tokens": 0}
 
 
+def _ingest_from_folder(
+    folder_path: Path,
+) -> tuple[dict[str, Any], str]:
+    """Load and merge Tableau files from a folder, returning (inventory_dict, source_type).
+
+    Discovers .twb/.twbx and .tds/.tdsx files in the folder, loads them,
+    merges if both are present, and returns the raw inventory dict and
+    source_type string.
+    """
+    try:
+        scan = scan_input_folder(folder_path)
+    except NoTableauFilesError as exc:
+        return {"error": str(exc), "warnings": []}, "workbook"
+
+    source_type: str
+    wb_inventory: WorkbookInventory
+
+    if scan.twb_path and scan.tds_path:
+        source_type = "combined"
+        wb_doc = load_workbook(scan.twb_path)
+        wb_inventory = extract_inventory(wb_doc)
+        tds_doc = load_datasource(scan.tds_path)
+        tds_ds = extract_datasource_file(tds_doc)
+        wb_inventory = merge_tds_into_workbook(wb_inventory, [tds_ds])
+        wb_inventory = wb_inventory.model_copy(
+            update={"warnings": list(wb_inventory.warnings) + scan.warnings}
+        )
+    elif scan.twb_path:
+        source_type = "workbook"
+        wb_doc = load_workbook(scan.twb_path)
+        wb_inventory = extract_inventory(wb_doc)
+        wb_inventory = wb_inventory.model_copy(
+            update={"warnings": list(wb_inventory.warnings) + scan.warnings}
+        )
+    else:
+        source_type = "datasource"
+        tds_doc = load_datasource(scan.tds_path)
+        tds_ds = extract_datasource_file(tds_doc)
+        wb_inventory = WorkbookInventory(
+            workbook_name=scan.tds_path.stem,
+            datasources=[tds_ds],
+            worksheets=[],
+            dashboards=[],
+            warnings=scan.warnings,
+        )
+
+    return wb_inventory.model_dump(), source_type
+
+
 def run_ingest_phase(state: dict[str, Any]) -> dict[str, Any]:
     """Ingest phase: parse the Tableau workbook and store raw inventory.
 
-    Calls ``read_twb_file`` with ``state["input_path"]`` and stores the
-    result in ``raw_inventory``.
+    Accepts either:
+    - A directory path: scans for .twb/.twbx and .tds/.tdsx, merges if both present.
+    - A single .twb/.twbx file path: legacy behavior (source_type="workbook").
 
     Returns:
         Partial state update with ``raw_inventory`` populated.
@@ -336,15 +395,21 @@ def run_ingest_phase(state: dict[str, Any]) -> dict[str, Any]:
     if logger:
         logger.emit({"event": "phase_start", "phase": "ingest"})
 
-    path = state.get("input_path", "")
-    inventory = read_twb_file(path)
+    input_path = Path(state.get("input_path", ""))
+    source_type = "workbook"
+
+    if input_path.is_dir():
+        inventory, source_type = _ingest_from_folder(input_path)
+    else:
+        inventory = read_twb_file(str(input_path))
 
     normalized_model_json = ""
     semantic_graph_json = ""
     if not inventory.get("error"):
         try:
             wb_inventory = WorkbookInventory.model_validate(inventory)
-            normalized = normalize_inventory(wb_inventory)
+            normalized = normalize_inventory(
+                wb_inventory, source_type=source_type)
             sem_graph = build_semantic_graph(normalized)
             normalized_model_json = normalized.model_dump_json()
             semantic_graph_json = sem_graph.to_json()
@@ -399,7 +464,7 @@ def run_analyze_phase(state: dict[str, Any]) -> dict[str, Any]:
 
     if normalized_model_json:
         try:
-            normalized_wb = NormalizedWorkbook.model_validate_json(
+            normalized_wb = NormalizedSemanticLayer.model_validate_json(
                 normalized_model_json
             )
             datasources_iter = list(normalized_wb.datasources)

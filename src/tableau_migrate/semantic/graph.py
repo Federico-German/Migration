@@ -10,7 +10,7 @@ from typing import List
 import networkx as nx
 from pydantic import BaseModel
 
-from tableau_migrate.semantic.models import NormalizedWorkbook
+from tableau_migrate.semantic.models import NormalizedSemanticLayer
 
 _sorted = builtins.sorted
 
@@ -78,8 +78,8 @@ class SemanticGraph:
         return json.dumps({"nodes": nodes, "edges": edges}, sort_keys=True)
 
 
-def build_graph(normalized: NormalizedWorkbook) -> SemanticGraph:
-    """Build a semantic graph from a NormalizedWorkbook.
+def build_graph(normalized: NormalizedSemanticLayer) -> SemanticGraph:
+    """Build a semantic graph from a NormalizedSemanticLayer.
 
     Nodes: workbook, dashboard, worksheet, datasource, field
     Edges:
@@ -89,7 +89,7 @@ def build_graph(normalized: NormalizedWorkbook) -> SemanticGraph:
       - datasource_contains_field
 
     Args:
-        normalized: A NormalizedWorkbook produced by the normalization stage.
+        normalized: A NormalizedSemanticLayer produced by normalization.
 
     Returns:
         A SemanticGraph populated with nodes and edges.

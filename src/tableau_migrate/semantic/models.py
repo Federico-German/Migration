@@ -1,7 +1,7 @@
 """Pydantic models for the normalized semantic representation."""
 from __future__ import annotations
 
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Literal, Optional
 from pydantic import BaseModel, Field
 
 
@@ -80,15 +80,19 @@ class NormalizedDashboard(BaseModel):
     model_config = {"frozen": True}
 
 
-class NormalizedWorkbook(BaseModel):
-    """Top-level normalized workbook model."""
+class NormalizedSemanticLayer(BaseModel):
+    """Top-level normalized semantic layer model."""
 
     id: str
     name: str
     label: str
+    source_type: Literal["workbook", "datasource", "combined"] = "workbook"
     dashboards: List[NormalizedDashboard] = Field(default_factory=list)
     worksheets: List[NormalizedWorksheet] = Field(default_factory=list)
     datasources: List[NormalizedDatasource] = Field(default_factory=list)
     warnings: List[str] = Field(default_factory=list)
 
     model_config = {"frozen": True}
+
+
+NormalizedWorkbook = NormalizedSemanticLayer

@@ -6,12 +6,13 @@ import re
 from typing import List
 
 from tableau_migrate.inventory.models import WorkbookInventory
+from typing import Literal
 from tableau_migrate.semantic.models import (
     NormalizedDashboard,
     NormalizedDatasource,
     NormalizedField,
     NormalizedHierarchy,
-    NormalizedWorkbook,
+    NormalizedSemanticLayer,
     NormalizedWorksheet,
 )
 
@@ -103,15 +104,20 @@ def generate_id(object_type: str, normalized_name: str, parent_id: str = "") -> 
 # Main normalization entry point
 # ---------------------------------------------------------------------------
 
-def normalize_inventory(inventory: WorkbookInventory) -> NormalizedWorkbook:
-    """Convert a WorkbookInventory into a NormalizedWorkbook.
+def normalize_inventory(
+    inventory: WorkbookInventory,
+    source_type: Literal["workbook", "datasource", "combined"] = "workbook",
+) -> NormalizedSemanticLayer:
+    """Convert a WorkbookInventory into a NormalizedSemanticLayer.
 
     Args:
         inventory: Raw inventory produced by the extraction stage.
+        source_type: Provenance of the input ("workbook", "datasource",
+            or "combined"). Defaults to "workbook".
 
     Returns:
-        A NormalizedWorkbook with stable IDs, snake_case identifiers, and
-        original labels preserved.
+        A NormalizedSemanticLayer with stable IDs, snake_case identifiers,
+        and original labels preserved.
     """
     warnings = list(inventory.warnings)
 
@@ -129,10 +135,11 @@ def normalize_inventory(inventory: WorkbookInventory) -> NormalizedWorkbook:
         inventory, workbook_id, warnings
     )
 
-    return NormalizedWorkbook(
+    return NormalizedSemanticLayer(
         id=workbook_id,
         name=workbook_norm,
         label=workbook_raw_name,
+        source_type=source_type,
         dashboards=normalized_dashboards,
         worksheets=normalized_worksheets,
         datasources=normalized_datasources,

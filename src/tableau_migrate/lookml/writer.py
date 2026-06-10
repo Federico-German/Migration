@@ -3,12 +3,12 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from tableau_migrate.semantic.models import NormalizedWorkbook
+from tableau_migrate.semantic.models import NormalizedSemanticLayer
 from tableau_migrate.lookml.renderer import render_view
 
 
 def write_lookml_project(
-    normalized: NormalizedWorkbook,
+    normalized: NormalizedSemanticLayer,
     output_dir: Path,
 ) -> None:
     """Write a LookML project to ``output_dir/lookml/``.
