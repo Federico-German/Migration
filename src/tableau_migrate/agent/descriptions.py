@@ -62,7 +62,10 @@ def _enrich_descriptions(
     descriptions: dict[str, str] = {}
     any_success = False
 
-    for chunk in chunks:
+    for chunk_idx, chunk in enumerate(chunks):
+        logger.debug(
+            "ds='%s' batch %d/%d (%d fields) — calling LLM",
+            ds_name, chunk_idx + 1, n_batches, len(chunk))
         messages = [
             SystemMessage(content=system_prompt),
             HumanMessage(content=_build_user_message(chunk, ds_name)),
@@ -72,6 +75,9 @@ def _enrich_descriptions(
                 [messages],
                 config={"max_concurrency": max_concurrency},
             )
+            logger.debug(
+                "ds='%s' batch %d/%d — LLM responded",
+                ds_name, chunk_idx + 1, n_batches)
             for batch_result in results:
                 try:
                     for fd in batch_result.descriptions:

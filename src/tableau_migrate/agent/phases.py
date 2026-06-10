@@ -602,8 +602,14 @@ def run_analyze_phase(state: dict[str, Any]) -> dict[str, Any]:
                 parameter_context[f"[{_f.label}]"] = _f.name
                 parameter_context[f"[{_f.name}]"] = _f.name
 
-    for ds in datasources_iter:
+    logger.debug(
+        "Starting analyze phase with %d datasource(s)",
+        len(datasources_iter))
+    for ds_idx, ds in enumerate(datasources_iter):
         ds_name = ds.name
+        logger.debug(
+            "=== datasource %d/%d: '%s' ===",
+            ds_idx + 1, len(datasources_iter), ds_name)
 
         # 1. Build deterministic baseline — always succeeds
         baseline = build_deterministic_baseline(
@@ -635,6 +641,7 @@ def run_analyze_phase(state: dict[str, Any]) -> dict[str, Any]:
             f"then call update_semantic_model with the enriched model."
         )
 
+        logger.debug("ds='%s' — entering ReAct loop", ds_name)
         react_result = _run_react_loop(
             llm=llm,
             tools=tools,
@@ -645,6 +652,9 @@ def run_analyze_phase(state: dict[str, Any]) -> dict[str, Any]:
             phase="analyze",
             context=ds_name,
         )
+        logger.debug(
+            "ds='%s' — ReAct loop done (%d iters)",
+            ds_name, react_result['iterations'])
 
         # 4. Prefer store model (LLM-enriched); fall back to baseline
         # Also restore any hierarchies the LLM may have dropped.
@@ -706,7 +716,15 @@ def run_analyze_phase(state: dict[str, Any]) -> dict[str, Any]:
             for v in ds_dump.get("views", [])
             for f in v.get("fields", [])
         ]
+        n_undescribed = sum(1 for f in ds_fields if not f.get("description"))
+        logger.debug(
+            "ds='%s' — starting description enrichment "
+            "(%d undescribed of %d fields)",
+            ds_name, n_undescribed, len(ds_fields))
         enrich_descriptions = _enrich_descriptions(llm, ds_fields, ds_name)
+        logger.debug(
+            "ds='%s' — description enrichment done (%d descriptions)",
+            ds_name, len(enrich_descriptions))
         enrich_token_usage = _get_enrich_token_usage(enrich_descriptions)
 
         if enrich_descriptions:
@@ -744,6 +762,7 @@ def run_analyze_phase(state: dict[str, Any]) -> dict[str, Any]:
             ),
         }
 
+        logger.debug("ds='%s' — done", ds_name)
         record = create_reasoning_record(
             phase="analyze",
             decision=f"semantic analysis for datasource '{ds_name}'",
@@ -769,6 +788,9 @@ def run_analyze_phase(state: dict[str, Any]) -> dict[str, Any]:
                 "reasoning": "Join relationship extracted from Tableau XML.",
             })
 
+    logger.debug(
+        "All datasources done. %d views, %d relationships.",
+        len(all_views), len(all_relationships))
     semantic_model = {
         "views": all_views,
         "relationships": all_relationships,
@@ -976,10 +998,10 @@ def run_generate_phase(state: dict[str, Any]) -> dict[str, Any]:
         Partial state update with ``generated_artifacts`` and
         ``reasoning_log`` entries.
     """
-    logger = state.get("config", {}).get("run_logger")
+    run_logger = state.get("config", {}).get("run_logger")
     t0 = time.perf_counter()
-    if logger:
-        logger.emit({"event": "phase_start", "phase": "generate"})
+    if run_logger:
+        run_logger.emit({"event": "phase_start", "phase": "generate"})
 
     llm = state.get("config", {}).get("llm") or build_chat_model()
     semantic_model: dict[str, Any] = state.get("semantic_model", {})
@@ -992,8 +1014,16 @@ def run_generate_phase(state: dict[str, Any]) -> dict[str, Any]:
     artifacts: dict[str, str] = {}
     reasoning_log: list[dict] = []
 
-    for view in views:
+    refinement_count = state.get("refinement_count", 0)
+    logger.debug(
+        "Starting generate phase with %d view(s)"
+        " (refinement_count=%d, feedback=%s)",
+        len(views), refinement_count, bool(refinement_feedback))
+    for view_idx, view in enumerate(views):
         view_name = view.get("name", "unknown")
+        logger.debug(
+            "=== view %d/%d: '%s' ===",
+            view_idx + 1, len(views), view_name)
         tools = get_generate_tools(artifacts)
 
         output_path = f"{output_dir}/{view_name}.view.lkml"
@@ -1030,16 +1060,20 @@ def run_generate_phase(state: dict[str, Any]) -> dict[str, Any]:
             + parent_hint_section
         )
 
+        logger.debug("view='%s' — entering ReAct loop", view_name)
         react_result = _run_react_loop(
             llm=llm,
             tools=tools,
             system_prompt=system_prompt,
             user_message=user_msg,
             max_iterations=8,
-            logger=logger,
+            logger=run_logger,
             phase="generate",
             context=view_name,
         )
+        logger.debug(
+            "view='%s' — ReAct loop done (%d iters)",
+            view_name, react_result['iterations'])
 
         # Deterministically inject set: blocks and drill_fields for hierarchies
         hierarchies = view.get("hierarchies", [])
@@ -1106,8 +1140,8 @@ def run_generate_phase(state: dict[str, Any]) -> dict[str, Any]:
     artifacts[model_path] = model_content
 
     duration_ms = int((time.perf_counter() - t0) * 1000)
-    if logger:
-        logger.emit({
+    if run_logger:
+        run_logger.emit({
             "event": "phase_end",
             "phase": "generate",
             "duration_ms": duration_ms,
@@ -1131,13 +1165,16 @@ def run_validate_phase(state: dict[str, Any]) -> dict[str, Any]:
         Partial state update with ``validation_results``, ``needs_refinement``,
         ``refinement_feedback``, and ``refinement_count``.
     """
-    logger = state.get("config", {}).get("run_logger")
+    run_logger = state.get("config", {}).get("run_logger")
     t0 = time.perf_counter()
-    if logger:
-        logger.emit({"event": "phase_start", "phase": "validate"})
+    if run_logger:
+        run_logger.emit({"event": "phase_start", "phase": "validate"})
 
     artifacts: dict[str, str] = state.get("generated_artifacts", {})
     current_count: int = state.get("refinement_count", 0)
+    logger.debug(
+        "Starting validate phase. %d artifact(s), "
+        "refinement_count=%d", len(artifacts), current_count)
 
     results = []
     all_errors: list[str] = []
@@ -1152,10 +1189,16 @@ def run_validate_phase(state: dict[str, Any]) -> dict[str, Any]:
     needs_refinement = len(all_errors) > 0
     feedback = "\n".join(all_errors) if all_errors else ""
     new_count = (current_count + 1) if needs_refinement else current_count
+    logger.debug(
+        "errors=%d, needs_refinement=%s, new_count=%d",
+        len(all_errors), needs_refinement, new_count)
+    if all_errors:
+        for e in all_errors:
+            logger.debug("  ERR: %s", e[:200])
 
     duration_ms = int((time.perf_counter() - t0) * 1000)
-    if logger:
-        logger.emit({
+    if run_logger:
+        run_logger.emit({
             "event": "phase_end",
             "phase": "validate",
             "duration_ms": duration_ms,

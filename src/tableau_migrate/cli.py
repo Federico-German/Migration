@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+import logging
 import time
 import uuid
 import webbrowser
@@ -137,8 +138,17 @@ def analyze(
     input_file: Path = typer.Argument(..., help="Path to .twb or .twbx"),
     output: Path = typer.Option(..., "--output", "-o"),
     config: Optional[Path] = typer.Option(None, "--config"),
+    debug: bool = typer.Option(False, "--debug",
+                               help="Enable verbose debug logging"),
 ) -> None:
     """Run ingestion, inventory, normalization, and graph stages only."""
+    if debug:
+        logging.basicConfig(
+            level=logging.DEBUG,
+            format="%(name)s %(message)s",
+        )
+        logging.getLogger("tableau_migrate.agent").setLevel(
+            logging.DEBUG)
     output.mkdir(parents=True, exist_ok=True)
     cfg = _load_config(config)  # noqa: F841
 
@@ -227,8 +237,18 @@ def migrate(
                                             help="PAT value (live/both)"),
     output: Path = typer.Option(..., "--output", "-o"),
     config: Optional[Path] = typer.Option(None, "--config"),
+    debug: bool = typer.Option(False, "--debug",
+                               help="Enable verbose debug logging"),
 ) -> None:
     """Run the full migration pipeline."""
+    if debug:
+        logging.basicConfig(
+            level=logging.DEBUG,
+            format="%(name)s %(message)s",
+        )
+        logging.getLogger("tableau_migrate.agent").setLevel(
+            logging.DEBUG)
+
     if target not in _SUPPORTED_TARGETS:
         typer.echo(
             f"Unsupported target '{target}'. "

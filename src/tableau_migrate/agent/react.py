@@ -6,11 +6,13 @@ coupled to LangGraph state — it takes plain inputs and returns a plain
 dict, making it easy to unit-test with a mock LLM.
 """
 from __future__ import annotations
+from langchain_core.messages import AIMessage, HumanMessage, SystemMessage, ToolMessage
 
+import logging
 import time
 from typing import Any
 
-from langchain_core.messages import AIMessage, HumanMessage, SystemMessage, ToolMessage
+_log = logging.getLogger(__name__)
 
 
 def _time_tool_call(
@@ -101,7 +103,13 @@ def _run_react_loop(
     reasoning_texts: list[str] = []
 
     for _ in range(max_iterations):
+        _log.debug(
+            "phase=%s ctx=%s iter=%d/%d — calling LLM (%d msgs)",
+            phase, context, iterations + 1, max_iterations, len(messages))
         response: AIMessage = bound_llm.invoke(messages)
+        _log.debug(
+            "phase=%s ctx=%s iter=%d — LLM responded",
+            phase, context, iterations + 1)
         last_response = response
         iterations += 1
 
@@ -130,9 +138,15 @@ def _run_react_loop(
                 tool_args = tc["args"] if isinstance(tc, dict) else tc.args
                 tool_id = tc["id"] if isinstance(tc, dict) else tc.id
 
+                _log.debug(
+                    "phase=%s ctx=%s — calling tool '%s'",
+                    phase, context, tool_name)
                 tool_result, duration_ms, success = _time_tool_call(
                     tool_map, tool_name, tool_args
                 )
+                _log.debug(
+                    "phase=%s ctx=%s — tool '%s' done (%dms, ok=%s)",
+                    phase, context, tool_name, duration_ms, success)
                 record = {
                     "name": tool_name,
                     "duration_ms": duration_ms,
@@ -156,6 +170,9 @@ def _run_react_loop(
             })
 
         if not tool_calls:
+            _log.debug(
+                "phase=%s ctx=%s — no tool calls, loop done after %d iters",
+                phase, context, iterations)
             break
 
     return {

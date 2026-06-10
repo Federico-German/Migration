@@ -7,11 +7,7 @@ The validate node has a conditional edge back to generate on failure
 (bounded to MAX_REFINEMENT_RETRIES retries) or to END on success.
 """
 from __future__ import annotations
-
-from typing import Any, Literal
-
-from langgraph.graph import END, StateGraph
-
+from tableau_migrate.agent.state import MigrationState
 from tableau_migrate.agent.phases import (
     run_analyze_phase,
     run_decide_phase,
@@ -19,7 +15,13 @@ from tableau_migrate.agent.phases import (
     run_ingest_phase,
     run_validate_phase,
 )
-from tableau_migrate.agent.state import MigrationState
+from langgraph.graph import END, StateGraph
+
+import logging
+from typing import Any, Literal
+
+logger = logging.getLogger(__name__)
+
 
 MAX_REFINEMENT_RETRIES: int = 2
 
@@ -50,7 +52,13 @@ def should_refine(
     refinement_count = state.get("refinement_count", 0)
 
     if needs_refinement and refinement_count < MAX_REFINEMENT_RETRIES:
+        logger.debug(
+            "should_refine → generate (count=%d, max=%d)",
+            refinement_count, MAX_REFINEMENT_RETRIES)
         return "generate"
+    logger.debug(
+        "should_refine → done (needs_refinement=%s, count=%d)",
+        needs_refinement, refinement_count)
     return "done"
 
 

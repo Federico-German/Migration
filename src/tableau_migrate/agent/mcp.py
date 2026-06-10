@@ -9,18 +9,20 @@ MCP tool loading is asynchronous and done at graph startup time.
 This module handles synchronous tool set composition only.
 """
 from __future__ import annotations
-
-from typing import Any
-
-from langchain_core.tools import tool
-
+from tableau_migrate.knowledge.search import search_lookml_docs, search_tableau_docs
 from tableau_migrate.agent.tools import (
     check_field_references,
     read_twb_file,
     validate_lookml_syntax,
     write_lookml_file,
 )
-from tableau_migrate.knowledge.search import search_lookml_docs, search_tableau_docs
+from langchain_core.tools import tool
+
+import logging
+from typing import Any
+
+logger = logging.getLogger(__name__)
+
 
 _Mode = str
 
@@ -271,20 +273,16 @@ def _make_semantic_model_tools(store: dict) -> list:
         inc_n = len(inc_views[0].get("fields", [])) if inc_views else 0
         inc_vnames = [v.get("name", "?") for v in inc_views]
         ex_vnames = [v.get("name", "?") for v in ex_views]
-        print(
-            f"[update_semantic_model] "
-            f"existing: {len(ex_views)} views "
-            f"({ex_n} fields) names={ex_vnames}  |  "
-            f"incoming: {len(inc_views)} views "
-            f"({inc_n} fields) names={inc_vnames}"
-        )
+        logger.debug(
+            "existing: %d views (%d fields) names=%s  |  "
+            "incoming: %d views (%d fields) names=%s",
+            len(ex_views), ex_n, ex_vnames,
+            len(inc_views), inc_n, inc_vnames)
         store["model"] = _merge_semantic_model(existing, model)
         views = store["model"].get("views", [])
         n = len(views[0].get("fields", [])) if views else 0
-        print(
-            f"[update_semantic_model] "
-            f"merged: {len(views)} views ({n} fields)"
-        )
+        logger.debug(
+            "merged: %d views (%d fields)", len(views), n)
         return {"success": True, "merged_fields": n}
 
     read_semantic_model.name = "read_semantic_model"
