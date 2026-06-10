@@ -38,7 +38,8 @@ class TestBuildDeterministicBaselineForSplitDs:
     def test_split_datasource_produces_valid_baseline(self):
         from tableau_migrate.agent.baseline import build_deterministic_baseline
 
-        ds = _make_normalized_datasource("opportunities", source_table="Opportunity")
+        ds = _make_normalized_datasource(
+            "opportunities", source_table="Opportunity")
         result = build_deterministic_baseline(ds)
         assert "views" in result
         assert len(result["views"]) >= 1
@@ -101,6 +102,7 @@ class TestAnalyzePhaseJoinRelationshipsMerging:
             "tableau_migrate.agent.phases._run_react_loop",
             return_value={
                 "reasoning_texts": [],
+                "iterations": 1,
                 "token_usage": {
                     "input_tokens": 0,
                     "output_tokens": 0,
@@ -151,6 +153,7 @@ class TestAnalyzePhaseJoinRelationshipsMerging:
             "tableau_migrate.agent.phases._run_react_loop",
             return_value={
                 "reasoning_texts": [],
+                "iterations": 1,
                 "token_usage": {
                     "input_tokens": 0,
                     "output_tokens": 0,

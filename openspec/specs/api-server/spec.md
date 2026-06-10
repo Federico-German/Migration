@@ -20,7 +20,11 @@ The system SHALL accept a `.twb` or `.twbx` file upload via `POST /api/migration
 - **GIVEN** a valid `.twb` file and config JSON `{"mode": "auto", "target": "lookml"}`
 - **WHEN** `POST /api/migrations` is called with the file as multipart form data
 - **THEN** the server responds with `201 Created` and a JSON body containing `{"id": "<run_id>", "status": "running"}`
-- **AND** the file is saved to `{output_root}/{run_id}/input/` and the LangGraph pipeline is started as a background task
+- **AND** the file is saved to `{output_root}/{run_id}/input/` and `run_pipeline(input_path=run_dir/input/, output_dir=run_dir, run_id=run_id)` is scheduled as a background task via `asyncio.to_thread`
+
+#### Scenario: No _start_migration_background or _write_event in route module
+- **WHEN** the migrations route module is imported
+- **THEN** neither `_start_migration_background` nor `_write_event` is defined in it; all pipeline execution is delegated to `run_pipeline()`
 
 #### Scenario: Upload an invalid file type
 - **GIVEN** a file named `report.pdf`

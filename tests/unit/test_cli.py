@@ -1,6 +1,5 @@
 """Tests for the CLI (tasks 15.1-15.8), updated for LangGraph runner."""
 from pathlib import Path
-from unittest.mock import MagicMock
 
 import pytest
 from typer.testing import CliRunner
@@ -11,10 +10,16 @@ def runner():
     return CliRunner()
 
 
-def _make_fake_graph():
-    """Return a mock graph that returns a minimal final state."""
-    mock_graph = MagicMock()
-    mock_graph.invoke.return_value = {
+def _fake_run_pipeline(**kwargs):
+    """Minimal stand-in for run_pipeline() used by autouse fixture.
+
+    Writes the same artifact files that write_run_artifacts produces so
+    that tests asserting on on-disk files continue to pass.
+    """
+    from tableau_migrate.pipeline import build_result
+    from tableau_migrate.reporting.writers import write_run_artifacts
+
+    final_state = {
         "needs_refinement": False,
         "refinement_count": 0,
         "validation_results": [],
@@ -24,17 +29,24 @@ def _make_fake_graph():
         "normalized_model": "",
         "semantic_graph_json": "",
         "semantic_model": {},
+        "decision_log": [],
+        "unsupported_features": [],
     }
-    return mock_graph
+    output_dir = kwargs.get("output_dir")
+    if output_dir is not None:
+        from pathlib import Path
+        output_dir = Path(output_dir)
+        output_dir.mkdir(parents=True, exist_ok=True)
+        write_run_artifacts(build_result(final_state, output_dir))
+    return final_state
 
 
 @pytest.fixture(autouse=True)
-def mock_build_graph(monkeypatch):
-    """Patch build_graph in cli module for every test in this file."""
+def mock_run_pipeline(monkeypatch):
+    """Patch run_pipeline in cli module for every test in this file."""
     import tableau_migrate.cli as cli_mod
-    monkeypatch.setattr(cli_mod, "build_graph",
-                        lambda **kw: _make_fake_graph())
-    return mock_build_graph
+    monkeypatch.setattr(cli_mod, "run_pipeline", _fake_run_pipeline)
+    return mock_run_pipeline
 
 
 # ---------------------------------------------------------------------------
@@ -81,7 +93,6 @@ def test_migrate_auto_mode_exits_zero(
     ])
 
     assert result.exit_code == 0, result.output
-    assert (tmp_path / "logs").is_dir()
 
 
 # ---------------------------------------------------------------------------
@@ -336,26 +347,16 @@ def test_analyze_produces_json_intermediates_and_report_stubs(
 def test_analyze_uses_agent_graph_not_direct_calls(
     simple_workbook_path, tmp_path, runner, monkeypatch
 ):
-    """5.1 analyze delegates to agent graph; never calls load_workbook."""
+    """5.1 analyze delegates to run_pipeline with stop_after='analyze'."""
     import tableau_migrate.cli as cli_mod
 
     invoked = []
 
-    class TrackingGraph:
-        def invoke(self, state):
-            invoked.append(state)
-            return {
-                "raw_inventory": {},
-                "normalized_model": "{}",
-                "semantic_graph_json": "{}",
-                "semantic_model": {},
-                "reasoning_log": [],
-                "generated_artifacts": {},
-            }
+    def _tracking_run_pipeline(**kwargs):
+        invoked.append(kwargs)
+        return _fake_run_pipeline(**kwargs)
 
-    monkeypatch.setattr(
-        cli_mod, "build_graph", lambda **kw: TrackingGraph()
-    )
+    monkeypatch.setattr(cli_mod, "run_pipeline", _tracking_run_pipeline)
 
     from tableau_migrate.cli import app
     runner.invoke(app, [
@@ -364,9 +365,9 @@ def test_analyze_uses_agent_graph_not_direct_calls(
         "--output", str(tmp_path),
     ])
 
-    assert len(invoked) == 1, "Agent graph was not invoked"
-    assert "stop_after" in invoked[0].get("config", {}), (
-        "stop_after not set in config"
+    assert len(invoked) == 1, "run_pipeline was not invoked"
+    assert invoked[0].get("stop_after") == "analyze", (
+        "stop_after not set"
     )
 
 
@@ -377,7 +378,7 @@ def test_analyze_uses_agent_graph_not_direct_calls(
 @pytest.mark.unit
 def test_build_result_populates_decision_log_from_state(tmp_path):
     """7.1 build_result reads decision_log entries from final_state, not synthesized."""
-    from tableau_migrate.cli import build_result
+    from tableau_migrate.pipeline import build_result
 
     entry = {
         "object_id": "orders.order_id",
@@ -410,7 +411,7 @@ def test_build_result_populates_decision_log_from_state(tmp_path):
 @pytest.mark.unit
 def test_build_result_populates_unsupported_features_from_state(tmp_path):
     """7.2 build_result reads unsupported_features from state, not synthesized."""
-    from tableau_migrate.cli import build_result
+    from tableau_migrate.pipeline import build_result
 
     uf_entry = {
         "feature_type": "unsupported",
@@ -445,7 +446,7 @@ def test_build_result_populates_unsupported_features_from_state(tmp_path):
 @pytest.mark.unit
 def test_build_result_does_not_synthesize_unsupported_from_fields(tmp_path):
     """7.2 build_result uses state unsupported_features, ignores field lookml_type."""
-    from tableau_migrate.cli import build_result
+    from tableau_migrate.pipeline import build_result
 
     final_state = {
         "semantic_model": {
@@ -478,7 +479,7 @@ def test_build_result_does_not_synthesize_unsupported_from_fields(tmp_path):
 def test_build_result_uses_enriched_model_when_views_present(tmp_path):
     """7.3 When semantic_model has views, normalized_model_json contains views."""
     import json
-    from tableau_migrate.cli import build_result
+    from tableau_migrate.pipeline import build_result
 
     final_state = {
         "semantic_model": {
@@ -502,7 +503,7 @@ def test_build_result_uses_enriched_model_when_views_present(tmp_path):
 def test_build_result_falls_back_to_raw_model_when_no_views(tmp_path):
     """7.3 When semantic_model has no views, normalized_model_json is the raw model."""
     import json
-    from tableau_migrate.cli import build_result
+    from tableau_migrate.pipeline import build_result
 
     raw = '{"datasources": [{"id": "ds1"}]}'
     final_state = {
@@ -549,7 +550,7 @@ def test_analyze_output_files_exist_after_graph_path(
 def test_build_result_parameter_field_mapping(tmp_path):
     """2.3 Parameter fields must map to target_lookml_object='parameter',
     classification='parameter', status='mapped'."""
-    from tableau_migrate.cli import build_result
+    from tableau_migrate.pipeline import build_result
 
     final_state = {
         "semantic_model": {

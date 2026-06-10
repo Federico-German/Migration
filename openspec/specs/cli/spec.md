@@ -6,15 +6,15 @@ The system SHALL expose a CLI named `tableau-migrate` with at least the subcomma
 
 #### Scenario: analyze subcommand
 - **WHEN** the user runs `tableau-migrate analyze <input.twb> --output <dir>`
-- **THEN** the CLI invokes the LangGraph agent graph for the ingest and analyze phases only, and writes `inventory.json`, `normalized_semantic_model.json`, `semantic_graph.json`, and report stubs under `<dir>` without generating LookML
+- **THEN** the CLI calls `run_pipeline(input_path=<input.twb>, output_dir=<dir>, stop_after="analyze")` and the pipeline writes `inventory.json`, `normalized_semantic_model.json`, `semantic_graph.json`, and report stubs under `<dir>` without generating LookML
 
-#### Scenario: analyze does not import ingestion or semantic modules directly
+#### Scenario: analyze does not build state or invoke graph directly
 - **WHEN** the `analyze` subcommand executes
-- **THEN** it delegates to the agent graph and does NOT directly call `load_workbook`, `extract_inventory`, `normalize_inventory`, or `build_graph` from the ingestion/semantic modules
+- **THEN** it delegates entirely to `run_pipeline()` and does NOT build `initial_state`, call `graph.invoke/stream`, or call `write_run_artifacts` directly
 
 #### Scenario: migrate subcommand in auto mode
 - **WHEN** the user runs `tableau-migrate migrate <input> --target lookml --mode auto --output <dir>`
-- **THEN** the CLI invokes the LangGraph agent graph for all phases (ingest, analyze, generate, validate) and writes all required artifacts under `<dir>` via `write_run_artifacts()`
+- **THEN** the CLI calls `run_pipeline(input_path=<input>, output_dir=<dir>, mode="auto")` which runs all phases and writes all required artifacts
 
 #### Scenario: migrate subcommand in assisted mode
 - **WHEN** the user runs `tableau-migrate migrate <input> --target lookml --mode assisted --output <dir>`
@@ -23,6 +23,26 @@ The system SHALL expose a CLI named `tableau-migrate` with at least the subcomma
 #### Scenario: validate subcommand
 - **WHEN** the user runs `tableau-migrate validate <output-dir>`
 - **THEN** the CLI runs the validation framework against `<output-dir>` and writes `reports/validation_report.md` under that directory
+
+### Requirement: --debug flag configures logging before pipeline execution
+
+Both `migrate` and `analyze` commands SHALL accept a `--debug` flag. When set, Python `logging` is configured to `DEBUG` level for `tableau_migrate.agent` **before** `run_pipeline()` is called, so it covers the full pipeline execution. The pipeline itself does not configure logging.
+
+#### Scenario: migrate --debug activates debug logging
+- **WHEN** `tableau-migrate migrate <file> --output <dir> --debug` is invoked
+- **THEN** `logging.getLogger("tableau_migrate.agent")` has level `DEBUG` before `run_pipeline()` is called
+
+#### Scenario: analyze --debug activates debug logging
+- **WHEN** `tableau-migrate analyze <file> --output <dir> --debug` is invoked
+- **THEN** `logging.getLogger("tableau_migrate.agent")` has level `DEBUG` before `run_pipeline()` is called
+
+### Requirement: migrate and analyze accept file or folder input
+
+Both commands SHALL accept a path to a `.twb`/`.twbx`/`.tds`/`.tdsx` file **or** a folder containing Tableau files. The path is passed directly to `run_pipeline(input_path=...)` and the ingest phase resolves files via `scan_input_folder` when a directory is given.
+
+#### Scenario: migrate with folder input
+- **WHEN** `tableau-migrate migrate <folder> --output <dir>` is invoked with a directory
+- **THEN** `run_pipeline(input_path=<folder>, ...)` is called without error
 
 ### Requirement: Support output directory and config file selection
 

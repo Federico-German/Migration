@@ -50,7 +50,7 @@ def test_upload_valid_twb(tmp_path):
     twb_content = b"<workbook/>"
     patch_target = (
         "tableau_migrate.api.routes.migrations"
-        "._start_migration_background"
+        "._run_pipeline_background"
     )
     with patch(patch_target):
         response = client.post(
@@ -63,6 +63,57 @@ def test_upload_valid_twb(tmp_path):
     body = response.json()
     assert "id" in body
     assert body["status"] == "running"
+
+
+# ---------------------------------------------------------------------------
+# 4.1  upload endpoint schedules run_pipeline (not _start_migration_background)
+# ---------------------------------------------------------------------------
+
+@pytest.mark.unit
+def test_upload_delegates_to_run_pipeline(tmp_path):
+    """4.1 upload_migration schedules run_pipeline as background task."""
+    patch_target = "tableau_migrate.api.routes.migrations.run_pipeline"
+    with patch(patch_target) as mock_rp:
+        client = _make_client(tmp_path)
+        response = client.post(
+            "/api/migrations",
+            files={"file": ("test.twb", b"<workbook/>", "application/xml")},
+            data={"config": json.dumps({"mode": "auto"})},
+        )
+
+    assert response.status_code == 201
+    # run_pipeline must have been scheduled (called or added as background)
+    # The background task runs synchronously in TestClient
+    mock_rp.assert_called_once()
+    call_kwargs = mock_rp.call_args
+    # input_path must point inside a run dir/input/ folder
+    input_path = call_kwargs.kwargs.get("input_path") or (
+        call_kwargs.args[0] if call_kwargs.args else None
+    )
+    assert input_path is not None
+    assert "input" in str(input_path)
+
+
+# ---------------------------------------------------------------------------
+# 4.2  _start_migration_background and _write_event must not exist in module
+# ---------------------------------------------------------------------------
+
+@pytest.mark.unit
+def test_no_start_migration_background_in_module():
+    """4.2 _start_migration_background must not be defined in migrations module."""
+    import tableau_migrate.api.routes.migrations as migrations_mod
+    assert not hasattr(migrations_mod, "_start_migration_background"), (
+        "_start_migration_background still present in migrations module"
+    )
+
+
+@pytest.mark.unit
+def test_no_write_event_closure_in_module():
+    """4.2 _write_event must not be defined in migrations module."""
+    import tableau_migrate.api.routes.migrations as migrations_mod
+    assert not hasattr(migrations_mod, "_write_event"), (
+        "_write_event still present in migrations module"
+    )
 
 
 @pytest.mark.unit
