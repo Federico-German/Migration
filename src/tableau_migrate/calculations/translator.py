@@ -123,6 +123,17 @@ def _field_name_to_sql(bracket_name: str) -> str:
     return re.sub(r"[^a-z0-9_]", "_", inner.lower()).strip("_")
 
 
+def _field_name_to_date_sql(bracket_name: str) -> str:
+    """Convert [Date Field] to a LookML dimension_group _raw reference.
+
+    Used in DATEDIFF/DATEADD to produce ${field_raw} rather than the bare
+    column name, because date fields map to dimension_group in LookML and
+    must be referenced with a timeframe suffix.
+    """
+    col = _field_name_to_sql(bracket_name)
+    return f"{col}_raw"
+
+
 _INVALID_SQL_RE = re.compile(r"<<<|>>>|--.*--|;.*;")
 
 
@@ -274,13 +285,13 @@ def translate_formula(
     m = _DATEDIFF_RE.match(stripped)
     if m:
         part = m.group(1)
-        start_sql = _field_name_to_sql(m.group(2))
-        end_sql = _field_name_to_sql(m.group(3))
+        start_sql = _field_name_to_date_sql(m.group(2))
+        end_sql = _field_name_to_date_sql(m.group(3))
         sql = f"DATEDIFF({part}, {start_sql}, {end_sql})"
         return TranslationResult(
             status="supported",
             sql_candidate=sql,
-            reason="DATEDIFF translated to SQL DATEDIFF.",
+            reason="DATEDIFF translated to SQL DATEDIFF with _raw timeframe suffix.",
         )
 
     # --- CONTAINS([field], "substr") ---

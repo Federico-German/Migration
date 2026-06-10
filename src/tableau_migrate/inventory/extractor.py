@@ -146,11 +146,12 @@ def _extract_datasources(
                     )
                 )
 
-        dp_container = ds_el.find("drill-paths")
-        if dp_container is not None:
+        for dp_container in ds_el.findall("drill-paths"):
             for dp_el in dp_container.findall("drill-path"):
                 dp_name = dp_el.get("name") or ""
-                dp_fields = [f.text or "" for f in dp_el.findall("field")]
+                dp_fields = [
+                    f.text or "" for f in dp_el.findall("field")
+                ]
                 drill_paths.append(DrillPathInventory(
                     name=dp_name, fields=dp_fields))
 

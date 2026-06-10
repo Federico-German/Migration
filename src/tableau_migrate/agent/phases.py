@@ -29,6 +29,13 @@ from tableau_migrate.agent.tools import (
     validate_lookml_syntax,
     write_lookml_file,
 )
+from tableau_migrate.validation.runner import (
+    ValidationReport,
+    _write_validation_report,
+)
+from tableau_migrate.validation.checks import (
+    ValidationResult as _ValidationResult,
+)
 from tableau_migrate.ingestion.discovery import scan_input_folder
 from tableau_migrate.ingestion.errors import NoTableauFilesError
 from tableau_migrate.ingestion.loader import load_datasource, load_workbook
@@ -129,6 +136,98 @@ def _inject_hierarchy_lookml(content: str, hierarchies: list[dict]) -> str:
     content = "".join(result_parts)
 
     return content
+
+
+def _inject_missing_fields(
+    content: str,
+    fields: list[dict],
+) -> str:
+    """Deterministically inject LookML blocks for fields the LLM dropped.
+
+    Scans *content* for ``dimension:``, ``measure:``, and
+    ``dimension_group:`` blocks.  Any field in *fields* that has no
+    matching block is rendered deterministically and appended before the
+    closing ``}`` of the view.
+
+    Only injects fields that have a ``sql`` value and a non-unsupported
+    ``lookml_type``.  Skips parameters and hidden fields.
+    """
+    if not content or not fields:
+        return content
+
+    # Collect field names already present in the LookML
+    present = set(re.findall(
+        r"(?:dimension|measure|dimension_group|parameter):\s+"
+        r"(\S+)\s*\{",
+        content,
+    ))
+
+    missing_blocks: list[str] = []
+    for f in fields:
+        name = f.get("name", "")
+        if name in present:
+            continue
+        lookml_type = f.get("lookml_type", "")
+        if lookml_type in ("unsupported", "parameter", "derived_table"):
+            continue
+        sql = f.get("sql")
+        if not sql:
+            continue
+
+        label = f.get("label", name)
+        description = f.get("description")
+        datatype = (f.get("datatype") or "string").lower()
+
+        if lookml_type == "dimension_group":
+            timeframes = f.get("timeframes") or [
+                "raw", "date", "week", "month", "quarter", "year"
+            ]
+            tf_csv = ", ".join(timeframes)
+            lines = [
+                f"  dimension_group: {name} {{",
+                "    type: time",
+                f"    timeframes: [{tf_csv}]",
+                f"    sql: {sql} ;;",
+                f'    label: "{label}"',
+            ]
+        elif lookml_type == "measure":
+            m_type = f.get("measure_type") or "number"
+            lines = [
+                f"  measure: {name} {{",
+                f'    label: "{label}"',
+                f"    type: {m_type}",
+                f"    sql: {sql} ;;",
+            ]
+        else:
+            # dimension
+            type_map = {
+                "string": "string", "integer": "number",
+                "real": "number", "date": "string",
+                "datetime": "string", "boolean": "yesno",
+            }
+            lkml_dt = type_map.get(datatype, "string")
+            lines = [
+                f"  dimension: {name} {{",
+                f'    label: "{label}"',
+                f"    type: {lkml_dt}",
+                f"    sql: {sql} ;;",
+            ]
+
+        if description:
+            desc_escaped = description.replace('"', '\\"')
+            lines.append(f'    description: "{desc_escaped}"')
+        lines.append("  }")
+        missing_blocks.append("\n".join(lines))
+
+    if not missing_blocks:
+        return content
+
+    # Insert before the final closing brace of the view
+    last_brace = content.rfind("}")
+    if last_brace == -1:
+        return content
+    injection = "\n\n" + "\n\n".join(missing_blocks) + "\n"
+    return content[:last_brace] + injection + content[last_brace:]
 
 
 def _resolve_parent_view_name(
@@ -461,6 +560,7 @@ def run_analyze_phase(state: dict[str, Any]) -> dict[str, Any]:
     normalized_model_json: str = state.get("normalized_model", "")
     datasources_iter: list[Any] = []
     use_normalized = False
+    ingest_source_type: str = "workbook"
 
     if normalized_model_json:
         try:
@@ -468,6 +568,7 @@ def run_analyze_phase(state: dict[str, Any]) -> dict[str, Any]:
                 normalized_model_json
             )
             datasources_iter = list(normalized_wb.datasources)
+            ingest_source_type = normalized_wb.source_type or "workbook"
             use_normalized = True
         except Exception:
             pass
@@ -543,9 +644,25 @@ def run_analyze_phase(state: dict[str, Any]) -> dict[str, Any]:
         )
 
         # 4. Prefer store model (LLM-enriched); fall back to baseline
+        # Also restore any hierarchies the LLM may have dropped.
         ds_dump = None
         store_model = store.get("model", {})
         if store_model and store_model.get("views"):
+            # Restore baseline hierarchies into store views so the LLM
+            # cannot silently drop them.
+            baseline_views = baseline_dump.get("views", [])
+            store_views = store_model.get("views", [])
+            for sv, bv in zip(store_views, baseline_views):
+                if not sv.get("hierarchies") and bv.get("hierarchies"):
+                    sv["hierarchies"] = bv["hierarchies"]
+                elif bv.get("hierarchies"):
+                    # Merge: add any baseline hierarchies missing from store
+                    store_hier_names = {
+                        h["name"] for h in sv.get("hierarchies", [])
+                    }
+                    for bh in bv["hierarchies"]:
+                        if bh["name"] not in store_hier_names:
+                            sv.setdefault("hierarchies", []).append(bh)
             try:
                 enriched = EnrichedSemanticModel(**store_model)
                 ds_dump = enriched.model_dump()
@@ -638,6 +755,7 @@ def run_analyze_phase(state: dict[str, Any]) -> dict[str, Any]:
         "views": all_views,
         "relationships": all_relationships,
         "warnings": all_warnings,
+        "source_type": ingest_source_type,
     }
 
     duration_ms = int((time.perf_counter() - t0) * 1000)
@@ -934,6 +1052,16 @@ def run_generate_phase(state: dict[str, Any]) -> dict[str, Any]:
                     artifacts[output_path] = patched
                     write_lookml_file(output_path, patched)
 
+        # Deterministically inject any fields the LLM omitted
+        if output_path in artifacts:
+            view_fields = view.get("fields", [])
+            patched = _inject_missing_fields(
+                artifacts[output_path], view_fields
+            )
+            if patched != artifacts[output_path]:
+                artifacts[output_path] = patched
+                write_lookml_file(output_path, patched)
+
         llm_reasoning = react_result.get("reasoning_texts", [])
         gen_chain = llm_reasoning or [
             f"Ran ReAct loop for view '{view_name}'.",
@@ -1016,6 +1144,27 @@ def run_validate_phase(state: dict[str, Any]) -> dict[str, Any]:
             "files_checked": len(artifacts),
             "errors_found": len(all_errors),
         })
+    checks = [
+        _ValidationResult(
+            name=f"lkml_syntax:{r['file']}",
+            status="pass" if r.get("valid") else "fail",
+            details=r["file"] + (
+                ": " + "; ".join(r.get("errors", [])
+                                 ) if not r.get("valid") else ""
+            ),
+        )
+        for r in results
+    ]
+    phase_report = ValidationReport(passed=not needs_refinement, checks=checks)
+    output_dir = state.get("output_dir", "")
+    if output_dir:
+        try:
+            _write_validation_report(Path(output_dir), phase_report)
+        except OSError as exc:
+            logging.getLogger(__name__).warning(
+                "Could not write validation_report.md: %s", exc
+            )
+
     return {
         "validation_results": results,
         "needs_refinement": needs_refinement,

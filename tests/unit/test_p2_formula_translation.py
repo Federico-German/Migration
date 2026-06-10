@@ -118,13 +118,13 @@ class TestDateFunctionTranslation:
         assert "ship_date" in sql.lower()
 
     def test_datediff_exact_sql(self):
-        """6.2: exact SQL for DATEDIFF."""
+        """6.2: exact SQL for DATEDIFF uses _raw suffix for date fields."""
         from tableau_migrate.calculations.translator import translate_formula
         result = translate_formula(
             "DATEDIFF('day', [Order Date], [Ship Date])"
         )
         assert result.sql_candidate == (
-            "DATEDIFF('day', order_date, ship_date)"
+            "DATEDIFF('day', order_date_raw, ship_date_raw)"
         )
 
 

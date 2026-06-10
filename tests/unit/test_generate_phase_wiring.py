@@ -140,7 +140,9 @@ class TestGenerateArtifactCollection:
             result = run_generate_phase(state)
             artifacts = result.get("generated_artifacts", {})
             assert path in artifacts
-            assert artifacts[path] == "view: orders {}"
+            assert "view: orders" in artifacts[path]
+            # _inject_missing_fields adds fields the LLM omitted
+            assert "order_id" in artifacts[path]
 
     def test_generated_artifacts_is_dict(self):
         from tableau_migrate.agent.phases import run_generate_phase

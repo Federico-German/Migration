@@ -297,7 +297,13 @@ def _render_calculated_field(
     role = (field.role or "dimension").lower()
     sql = _tableau_refs_to_lookml(result.sql_candidate)
 
-    if _has_aggregate_function(result.sql_candidate):
+    # Promote a dimension to measure only when the formula has aggregates
+    # AND the result type is numeric. String-returning fields (e.g.
+    # CASE WHEN SUM(...) THEN 'Yes' ELSE 'No') must stay as dimensions
+    # because LookML measure does not support type: string.
+    datatype = (field.datatype or "string").lower()
+    is_numeric = datatype in ("real", "integer", "number")
+    if _has_aggregate_function(result.sql_candidate) and is_numeric:
         role = "measure"
 
     if role == "measure":
@@ -324,16 +330,18 @@ def _render_calculated_field(
 def _tableau_refs_to_lookml(sql: str) -> str:
     """Convert plain column refs in SQL to LookML ${field_name} references.
 
-    Liquid tags ({% ... %}) are protected from substitution via placeholders.
+    Single-quoted string literals and liquid tags ({% ... %}) are protected
+    from substitution via placeholders.
     """
-    # Protect liquid tags with placeholders
-    liquid_tags: List[str] = []
+    stashed: List[str] = []
 
-    def _stash_liquid(m: re.Match) -> str:
-        liquid_tags.append(m.group(0))
-        return f"__LIQUID_{len(liquid_tags) - 1}__"
+    def _stash(m: re.Match) -> str:
+        stashed.append(m.group(0))
+        return f"__STASH_{len(stashed) - 1}__"
 
-    protected = re.sub(r"\{%[^%]*%\}", _stash_liquid, sql)
+    # Protect single-quoted strings first, then liquid tags
+    protected = re.sub(r"'[^']*'", _stash, sql)
+    protected = re.sub(r"\{%[^%]*%\}", _stash, protected)
 
     def replace(m: re.Match) -> str:
         name = m.group(1)
@@ -343,8 +351,8 @@ def _tableau_refs_to_lookml(sql: str) -> str:
         r"\b([a-z][a-z0-9_]*)\b(?!\s*\()", replace, protected
     )
 
-    # Restore liquid tags
-    for i, tag in enumerate(liquid_tags):
-        converted = converted.replace(f"__LIQUID_{i}__", tag)
+    # Restore stashed literals
+    for i, original in enumerate(stashed):
+        converted = converted.replace(f"__STASH_{i}__", original)
 
     return converted

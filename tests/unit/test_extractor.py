@@ -443,6 +443,58 @@ _COLUMN_INSTANCE_TWB_XML = b"""\
 </workbook>"""
 
 
+# ---------------------------------------------------------------------------
+# Multiple <drill-paths> containers
+# ---------------------------------------------------------------------------
+
+_MULTI_DRILL_PATH_XML = b"""\
+<?xml version='1.0' encoding='utf-8' ?>
+<workbook version='21.2'>
+  <datasources>
+    <datasource name='ds' caption='DS'>
+      <connection class='textscan' />
+      <column name='[Region]' datatype='string' role='dimension' />
+      <column name='[State]' datatype='string' role='dimension' />
+      <column name='[City]' datatype='string' role='dimension' />
+      <column name='[Category]' datatype='string' role='dimension' />
+      <column name='[Sub-Category]' datatype='string' role='dimension' />
+      <drill-paths>
+        <drill-path name='Geography'>
+          <field>[Region]</field>
+          <field>[State]</field>
+          <field>[City]</field>
+        </drill-path>
+      </drill-paths>
+      <drill-paths>
+        <drill-path name='Products'>
+          <field>[Category]</field>
+          <field>[Sub-Category]</field>
+        </drill-path>
+      </drill-paths>
+    </datasource>
+  </datasources>
+  <worksheets/>
+  <dashboards/>
+</workbook>"""
+
+
+class TestMultipleDrillPathContainers:
+    def test_all_drill_paths_extracted(self):
+        """Multiple <drill-paths> containers must all be extracted."""
+        from tableau_migrate.tableau_parser.parser import parse_xml
+        from tableau_migrate.inventory.extractor import extract_inventory
+
+        doc = parse_xml(
+            _MULTI_DRILL_PATH_XML, source_path="test.twb"
+        )
+        inv = extract_inventory(doc)
+        ds = inv.datasources[0]
+        names = [dp.name for dp in ds.drill_paths]
+        assert "Geography" in names
+        assert "Products" in names
+        assert len(ds.drill_paths) == 2
+
+
 class TestColumnInstanceDerivation:
     def test_column_instance_derivation_enriches_field(self):
         """<column-instance derivation='Avg'> on [Age] must set aggregation on

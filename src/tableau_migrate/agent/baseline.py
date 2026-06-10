@@ -584,7 +584,13 @@ def _build_field_dict(
     needs_review = mapping.get("needs_human_review", False)
 
     # Override dimension → measure when SQL contains aggregate functions
-    if lookml_type == "dimension" and _has_aggregate_function(sql):
+    # AND the result type is numeric. String-returning fields (e.g.
+    # CASE WHEN SUM(...) THEN 'Yes') stay as dimensions because
+    # LookML measure does not support type: string.
+    _is_numeric_dt = (datatype or "string").lower() in (
+        "real", "integer", "number"
+    )
+    if lookml_type == "dimension" and _has_aggregate_function(sql) and _is_numeric_dt:
         lookml_type = "measure"
         mapping = dict(mapping, lookml_type="measure",
                        measure_type="number")

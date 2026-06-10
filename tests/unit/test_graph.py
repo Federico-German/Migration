@@ -308,6 +308,38 @@ class TestValidatePhase:
 
         assert result["needs_refinement"] is False
 
+    def test_validate_writes_validation_report_md(self, tmp_path):
+        from tableau_migrate.agent.phases import run_validate_phase
+
+        state: MigrationState = {
+            "input_path": "/fake/workbook.twb",
+            "output_dir": str(tmp_path),
+            "mode": "auto",
+            "config": {},
+            "raw_inventory": {},
+            "semantic_model": {},
+            "reasoning_log": [],
+            "migration_plan": {},
+            "generated_artifacts": {"orders.view.lkml": "view: orders {}"},
+            "validation_results": [],
+            "needs_refinement": False,
+            "refinement_feedback": "",
+            "refinement_count": 0,
+            "pending_human_decisions": [],
+            "human_responses": [],
+            "messages": [],
+        }
+
+        with patch(
+            "tableau_migrate.agent.phases.validate_lookml_syntax",
+            return_value={"valid": True, "errors": []},
+        ):
+            run_validate_phase(state)
+
+        report = tmp_path / "reports" / "validation_report.md"
+        assert report.exists(), "validation_report.md was not written by run_validate_phase"
+        assert len(report.read_text()) > 0
+
 
 class TestValidationFeedbackLoop:
     """Validate → generate loop is bounded to MAX_REFINEMENT_RETRIES."""

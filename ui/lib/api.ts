@@ -42,11 +42,15 @@ export const api = {
 
   startMigration: (
     file: File,
-    config: { mode: string; target: string }
+    config: { mode: string; target: string },
+    datasourceFile?: File | null,
   ): Promise<StartMigrationResponse> => {
     const form = new FormData();
     form.append("file", file);
     form.append("config", JSON.stringify(config));
+    if (datasourceFile) {
+      form.append("datasource_file", datasourceFile);
+    }
     return apiFetch("/api/migrations", { method: "POST", body: form });
   },
 

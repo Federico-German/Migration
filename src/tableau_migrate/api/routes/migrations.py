@@ -21,7 +21,9 @@ EVENTS_FILE = "events.jsonl"
 
 router = APIRouter()
 
-_ALLOWED_EXTENSIONS = {".twb", ".twbx"}
+_ALLOWED_WORKBOOK_EXTENSIONS = {".twb", ".twbx"}
+_ALLOWED_DATASOURCE_EXTENSIONS = {".tds", ".tdsx"}
+_ALLOWED_EXTENSIONS = _ALLOWED_WORKBOOK_EXTENSIONS | _ALLOWED_DATASOURCE_EXTENSIONS
 
 
 def _run_status(run_dir: Path) -> str:
@@ -69,11 +71,7 @@ async def _start_migration_background(
     from tableau_migrate.agent.graph import build_graph
 
     input_dir = run_dir / "input"
-    twb_files = list(input_dir.glob("*.twb")) + list(input_dir.glob("*.twbx"))
-    if not twb_files:
-        return
-
-    input_path = twb_files[0]
+    input_path = input_dir
     (run_dir / ".running").touch()
 
     initial_state: dict[str, Any] = {
@@ -146,6 +144,7 @@ async def upload_migration(
     request: Request,
     background_tasks: BackgroundTasks,
     file: UploadFile,
+    datasource_file: UploadFile | None = None,
     config: str = "",
 ) -> JSONResponse:
     suffix = Path(file.filename or "").suffix.lower()
@@ -154,7 +153,7 @@ async def upload_migration(
             status_code=422,
             detail=(
                 f"Invalid file type '{suffix}'. "
-                "Only .twb and .twbx files are accepted."
+                "Only .twb, .twbx, .tds, and .tdsx files are accepted."
             ),
         )
 
@@ -164,9 +163,17 @@ async def upload_migration(
     input_dir = run_dir / "input"
     input_dir.mkdir(parents=True, exist_ok=True)
 
-    dest = input_dir / (file.filename or f"workbook{suffix}")
+    dest = input_dir / \
+        (Path(file.filename).name if file.filename else f"workbook{suffix}")
     contents = await file.read()
     dest.write_bytes(contents)
+
+    if datasource_file and datasource_file.filename:
+        ds_suffix = Path(datasource_file.filename).suffix.lower()
+        if ds_suffix in _ALLOWED_DATASOURCE_EXTENSIONS:
+            ds_dest = input_dir / Path(datasource_file.filename).name
+            ds_contents = await datasource_file.read()
+            ds_dest.write_bytes(ds_contents)
 
     try:
         config_data: dict[str, Any] = json.loads(config) if config else {}
