@@ -186,11 +186,14 @@ def write_run_artifacts(result: MigrationRunResult) -> None:
         out / "reports" / "field_mapping.csv",
         _render_field_mapping_csv(result.field_mappings),
     )
-    # Validation report (placeholder — populated by validation runner)
-    _write(
-        out / "reports" / "validation_report.md",
-        "# Validation Report\n\n_Pending validation run._\n",
-    )
+    # Validation report — only write placeholder if the validate phase
+    # hasn't already produced a real report (avoid overwriting it).
+    vr_path = out / "reports" / "validation_report.md"
+    if not vr_path.exists():
+        _write(
+            vr_path,
+            "# Validation Report\n\n_Pending validation run._\n",
+        )
 
     # JSON intermediates
     _write(out / "semantic_graph.json", result.semantic_graph_json)
