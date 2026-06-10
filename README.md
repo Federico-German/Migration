@@ -140,6 +140,9 @@ tableau-migrate analyze <input.twb> --output <dir>
 
 # Folder containing TWB + TDS (recommended)
 tableau-migrate analyze <input-folder/> --output <dir>
+
+# Enable verbose debug logging
+tableau-migrate analyze <input.twb> --output <dir> --debug
 ```
 
 Runs the graph through `ingest → analyze → decide`, then writes:
@@ -165,6 +168,9 @@ tableau-migrate migrate <input.twb> --target lookml --mode auto --output <dir>
 
 # Folder with workbook + data source (richer semantic layer)
 tableau-migrate migrate <input-folder/> --target lookml --mode auto --output <dir>
+
+# Enable verbose debug logging
+tableau-migrate migrate <input.twb> --target lookml --output <dir> --debug
 ```
 
 **Assisted mode** (pauses for human decisions on low-confidence fields):
@@ -217,6 +223,18 @@ tableau-migrate serve --output-dir ./output --port 9000 --open
 | 3 | Configuration error (e.g. unsupported `--target` or `--input-mode`) |
 | 4 | Ingestion / parse error |
 | 5 | Validation failure |
+
+## Pipeline Execution
+
+Both the CLI and the web API share a **single execution path** via `src/tableau_migrate/pipeline.py:run_pipeline()`. This function:
+
+- Builds `initial_state` once
+- Invokes the graph via `graph.stream()` and accumulates `final_state`
+- Writes `events.jsonl` (consumed by the WebSocket) and `logs/run_<id>.jsonl` (detailed `RunLogger` output)
+- Manages `.running` / `.complete` / `.failed` status markers
+- Calls `write_run_artifacts()` on success
+
+The CLI `migrate` and `analyze` commands are thin wrappers; the API route schedules `run_pipeline()` via `asyncio.to_thread`.
 
 ## Output Artifacts
 

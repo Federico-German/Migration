@@ -32,10 +32,13 @@ context: |
   Layout:
     - src/tableau_migrate/ (agent, api, calculations, classification, decisions, ingestion,
       inventory, knowledge, llm, lookml, reporting, semantic, tableau_parser, validation)
+    - src/tableau_migrate/pipeline.py — single execution entry point (run_pipeline(), build_result())
+      shared by CLI and API; no other module invokes the graph directly
     - ui/ (app, components, hooks, lib, public)
     - tests/unit/ and tests/integration/ using pytest with markers (unit, integration, llm)
     - output directory structure: {run_id}/input/, events.jsonl, .running/.complete/.failed,
-      semantic_graph.json, normalized_semantic_model.json, lookml/, reports/, reasoning_log.json
+      semantic_graph.json, normalized_semantic_model.json, lookml/, reports/, reasoning_log.json,
+      logs/run_{run_id}.jsonl (RunLogger detailed log)
 
   Methodology: strict TDD (Red → Green → Refactor). Tests written before implementation.
 
@@ -47,6 +50,11 @@ context: |
     - Human-in-the-loop via LangGraph interrupt_before (assisted mode)
     - Reasoning records with confidence scores, alternatives considered
     - _normalize_relationship() coerces LLM alias keys and list-typed join_field to str
+    - Single pipeline entry point: run_pipeline() in pipeline.py — CLI commands and API route are
+      thin wrappers; run_pipeline() owns initial_state construction, graph.stream() invocation,
+      status markers, events.jsonl writing, RunLogger, and write_run_artifacts()
+    - CLI --debug flag: configures logging.DEBUG on tableau_migrate.agent before run_pipeline()
+      is called; pipeline.py itself never configures logging handlers
     - WS streaming: background task writes events.jsonl; WS endpoint tails it (no second pipeline)
 
   Domain: Tableau BI semantic layer (datasources, fields, calculations, parameters)
