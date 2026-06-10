@@ -2,11 +2,15 @@
 
 ### Requirement: Generate LookML artifacts for supported objects
 
-The system SHALL generate initial LookML files including a model file, one or more view files, explore definitions, dimensions, measures, date dimension groups, parameter blocks, and bin/tier dimensions for supported semantic objects. When the semantic layer contains `join_relationships`, the model file SHALL include `join:` blocks inside the appropriate explore definition with `relationship:` and `sql_on:` clauses.
+The system SHALL generate initial LookML files including a model file, one or more view files, explore definitions, dimensions, measures, date dimension groups, parameter blocks, and bin/tier dimensions for supported semantic objects. When the semantic layer contains `join_relationships`, the model file SHALL include `join:` blocks inside the appropriate explore definition with `relationship:` and `sql_on:` clauses. When a datasource has `custom_sql`, the view SHALL emit a `derived_table` block instead of `sql_table_name`.
 
 #### Scenario: Data source produces a view file
 - **WHEN** a table-like data source is processed
 - **THEN** a LookML view file is generated under `output/lookml/views/` whose `sql_table_name` references the data source's extracted schema and table name (e.g., `PUBLIC.ORDERS`), falling back to the datasource name only when no table metadata is available
+
+#### Scenario: Custom SQL data source produces a derived_table view
+- **WHEN** a data source with `custom_sql="SELECT * FROM orders WHERE active = 1"` is processed
+- **THEN** the generated view file contains a `derived_table: { sql: SELECT * FROM orders WHERE active = 1 ;; }` block and does NOT contain a `sql_table_name:` line
 
 #### Scenario: Dimension field produces a LookML dimension
 - **WHEN** a field is classified `dimension`
@@ -30,7 +34,7 @@ The system SHALL generate initial LookML files including a model file, one or mo
 
 #### Scenario: Parameter blocks precede dimensions in view output
 - **WHEN** a view contains both parameters and regular fields
-- **THEN** `parameter:` blocks appear after `sql_table_name` and before any `dimension:`, `measure:`, or `dimension_group:` blocks
+- **THEN** `parameter:` blocks appear after `sql_table_name` (or `derived_table`) and before any `dimension:`, `measure:`, or `dimension_group:` blocks
 
 #### Scenario: Parameter-only view omits sql_table_name
 - **WHEN** a view contains only `parameter:` blocks and no regular fields

@@ -15,9 +15,9 @@ The system SHALL extract `db_schema` and `table_name` from `<relation type="tabl
 - **WHEN** a datasource has a `<connection>` with no `<relation>` child (e.g., CSV-based)
 - **THEN** the extracted inventory has `db_schema=None` and `table_name=None` and a warning is NOT emitted (this is expected for file-based sources)
 
-#### Scenario: Custom SQL relation is skipped
-- **WHEN** a datasource contains only `<relation type="text">` (custom SQL) and no `<relation type="table">`
-- **THEN** the extracted inventory has `db_schema=None` and `table_name=None` and a warning is emitted noting custom SQL datasource
+#### Scenario: Custom SQL relation extracts SQL text and emits warning
+- **WHEN** a datasource contains only `<relation type="text">SELECT * FROM orders WHERE active = 1</relation>` and no `<relation type="table">`
+- **THEN** the extracted inventory has `db_schema=None`, `table_name=None`, `custom_sql="SELECT * FROM orders WHERE active = 1"`, and a warning is emitted noting custom SQL datasource
 
 #### Scenario: Multiple relation elements uses first table type
 - **WHEN** a datasource contains multiple `<relation>` elements including one with `type="table"`

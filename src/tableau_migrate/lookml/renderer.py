@@ -75,7 +75,11 @@ def render_view(ds: NormalizedDatasource) -> ViewArtifact:
     all_params = all(f.is_parameter for f in ds.fields) if ds.fields else False
 
     lines.append(f"view: {ds.name} {{")
-    if not all_params:
+    if ds.custom_sql:
+        lines.append("  derived_table: {")
+        lines.append(f"    sql: {ds.custom_sql} ;;")
+        lines.append("  }")
+    elif not all_params:
         lines.append(f"  sql_table_name: {sql_table_name} ;;")
     lines.append("")
 

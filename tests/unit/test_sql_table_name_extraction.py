@@ -43,6 +43,16 @@ class TestDatasourceInventoryTableFields:
         assert restored.db_schema is None
         assert restored.table_name is None
 
+    def test_custom_sql_field_defaults_to_none(self):
+        from tableau_migrate.inventory.models import DatasourceInventory
+        ds = DatasourceInventory(name="orders")
+        assert ds.custom_sql is None
+
+    def test_custom_sql_field_stored_when_provided(self):
+        from tableau_migrate.inventory.models import DatasourceInventory
+        ds = DatasourceInventory(name="custom_ds", custom_sql="SELECT 1")
+        assert ds.custom_sql == "SELECT 1"
+
 
 # ---------------------------------------------------------------------------
 # 1.3  NormalizedDatasource has db_schema and table_name Optional fields
@@ -81,6 +91,19 @@ class TestNormalizedDatasourceTableFields:
         restored = NormalizedDatasource.model_validate(data)
         assert restored.db_schema is None
         assert restored.table_name is None
+
+    def test_custom_sql_field_defaults_to_none(self):
+        from tableau_migrate.semantic.models import NormalizedDatasource
+        ds = NormalizedDatasource(id="ds_1", name="orders", label="Orders")
+        assert ds.custom_sql is None
+
+    def test_custom_sql_field_stored_when_provided(self):
+        from tableau_migrate.semantic.models import NormalizedDatasource
+        ds = NormalizedDatasource(
+            id="ds_1", name="custom_ds", label="Custom DS",
+            custom_sql="SELECT 1",
+        )
+        assert ds.custom_sql == "SELECT 1"
 
 
 # ---------------------------------------------------------------------------
@@ -147,6 +170,28 @@ class TestRelationExtraction:
         assert ds.db_schema == "SALES"
         assert ds.table_name == "CUSTOMERS"
 
+    def test_custom_sql_text_is_extracted(self, workbook_with_relation_path):
+        from tableau_migrate.ingestion.loader import load_workbook
+        from tableau_migrate.inventory.extractor import extract_inventory
+
+        doc = load_workbook(workbook_with_relation_path)
+        inv = extract_inventory(doc)
+
+        ds = next(d for d in inv.datasources if d.name == "custom_sql_ds")
+        assert ds.custom_sql == "SELECT * FROM orders WHERE active = 1"
+
+    def test_table_based_datasource_has_no_custom_sql(
+        self, workbook_with_relation_path
+    ):
+        from tableau_migrate.ingestion.loader import load_workbook
+        from tableau_migrate.inventory.extractor import extract_inventory
+
+        doc = load_workbook(workbook_with_relation_path)
+        inv = extract_inventory(doc)
+
+        ds = next(d for d in inv.datasources if d.name == "orders_db")
+        assert ds.custom_sql is None
+
 
 # ---------------------------------------------------------------------------
 # 3.1  _normalize_datasources propagates db_schema and table_name
@@ -185,6 +230,38 @@ class TestNormalizeDatasourcesPropagation:
         nds = normalized.datasources[0]
         assert nds.db_schema is None
         assert nds.table_name is None
+
+    def test_custom_sql_passes_through_normalization(self):
+        from tableau_migrate.inventory.models import (
+            DatasourceInventory, WorkbookInventory,
+        )
+        from tableau_migrate.semantic.normalize import normalize_inventory
+
+        ds = DatasourceInventory(
+            name="custom_ds", caption="Custom DS",
+            custom_sql="SELECT id FROM users",
+        )
+        inv = WorkbookInventory(datasources=[ds])
+        normalized = normalize_inventory(inv)
+
+        nds = normalized.datasources[0]
+        assert nds.custom_sql == "SELECT id FROM users"
+
+    def test_null_custom_sql_passes_through_normalization(self):
+        from tableau_migrate.inventory.models import (
+            DatasourceInventory, WorkbookInventory,
+        )
+        from tableau_migrate.semantic.normalize import normalize_inventory
+
+        ds = DatasourceInventory(
+            name="orders", caption="Orders",
+            table_name="ORDERS",
+        )
+        inv = WorkbookInventory(datasources=[ds])
+        normalized = normalize_inventory(inv)
+
+        nds = normalized.datasources[0]
+        assert nds.custom_sql is None
 
 
 # ---------------------------------------------------------------------------

@@ -59,6 +59,8 @@ class HierarchySchema(BaseModel):
 class ViewSchema(BaseModel):
     """Schema for a single view (datasource) in the enriched semantic model."""
 
+    model_config = {"extra": "allow"}
+
     name: str
     source_datasource: str
     sql_table_name: Optional[str] = None

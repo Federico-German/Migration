@@ -73,6 +73,7 @@ def _extract_datasources(
         server = None
         db_schema = None
         table_name = None
+        custom_sql = None
         if conn_el is not None:
             connection_class = conn_el.get("class")
             dbname = conn_el.get("dbname")
@@ -80,6 +81,13 @@ def _extract_datasources(
             db_schema, table_name = _extract_relation_metadata(
                 conn_el, name, warnings
             )
+            if table_name is None:
+                text_rels = [
+                    r for r in conn_el.findall("relation")
+                    if r.get("type") == "text"
+                ]
+                if text_rels and text_rels[0].text:
+                    custom_sql = text_rels[0].text.strip()
         else:
             warnings.append(
                 f"Data source {name!r} has no <connection> element."
@@ -173,6 +181,7 @@ def _extract_datasources(
                 server=server,
                 db_schema=db_schema,
                 table_name=table_name,
+                custom_sql=custom_sql,
                 fields=fields,
                 calculated_fields=calculated_fields,
                 parameters=parameters,

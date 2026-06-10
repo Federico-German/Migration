@@ -63,6 +63,7 @@ class NormalizedDatasource(BaseModel):
     server: Optional[str] = None
     db_schema: Optional[str] = None
     table_name: Optional[str] = None
+    custom_sql: Optional[str] = None
     source_table: Optional[str] = None
     fields: List[NormalizedField] = Field(default_factory=list)
     hierarchies: List[NormalizedHierarchy] = Field(default_factory=list)

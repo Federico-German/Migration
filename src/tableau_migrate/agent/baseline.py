@@ -453,7 +453,9 @@ def build_deterministic_baseline(
                 break
 
     all_params = bool(ds.fields) and all(f.is_parameter for f in ds.fields)
-    if all_params:
+    if ds.custom_sql:
+        sql_table_name = None
+    elif all_params:
         sql_table_name = None
     elif ds.db_schema and ds.table_name:
         sql_table_name = f"{ds.db_schema}.{ds.table_name}"
@@ -471,13 +473,15 @@ def build_deterministic_baseline(
         for h in ds.hierarchies
     ]
 
-    parent_view = {
+    parent_view: dict[str, Any] = {
         "name": parent_view_name,
         "source_datasource": ds.label or ds.name,
         "sql_table_name": sql_table_name,
         "fields": field_schemas,
         "hierarchies": hierarchy_schemas,
     }
+    if ds.custom_sql:
+        parent_view["_custom_sql"] = ds.custom_sql
 
     return {
         "views": [parent_view] + derived_views,

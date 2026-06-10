@@ -489,6 +489,7 @@ def _normalize_datasources(
             server=ds.server,
             db_schema=ds.db_schema,
             table_name=ds.table_name,
+            custom_sql=ds.custom_sql,
             fields=norm_fields,
             hierarchies=norm_hierarchies,
         )

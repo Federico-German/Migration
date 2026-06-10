@@ -296,6 +296,58 @@ def _fix_derived_table_source(content: str, parent_view_name: str) -> str:
     )
 
 
+def _fix_custom_sql_derived_table(content: str, custom_sql: str) -> str:
+    """Replace or inject the correct derived_table block for a custom SQL view.
+
+    Removes any existing ``sql_table_name:`` line and any existing
+    ``derived_table: { ... }`` block, then injects the correct block
+    (with the extracted custom SQL) immediately after the opening
+    ``view: <name> {`` line.
+
+    Args:
+        content: LookML view content string written by the LLM.
+        custom_sql: The raw SQL text extracted from the Tableau workbook.
+
+    Returns:
+        Updated LookML string with the correct derived_table block.
+    """
+    lines = content.splitlines()
+
+    cleaned: list[str] = []
+    skip_until_brace = False
+    for line in lines:
+        stripped = line.strip()
+        if skip_until_brace:
+            if stripped == "}":
+                skip_until_brace = False
+            continue
+        if re.match(r"\s*sql_table_name\s*:", line):
+            continue
+        if re.match(r"\s*derived_table\s*:\s*\{", line):
+            skip_until_brace = True
+            continue
+        cleaned.append(line)
+
+    derived_block = [
+        "  derived_table: {",
+        f"    sql: {custom_sql} ;;",
+        "  }",
+    ]
+
+    result: list[str] = []
+    inserted = False
+    for line in cleaned:
+        result.append(line)
+        if not inserted and re.match(r"\s*view\s*:\s*\S+\s*\{", line):
+            result.extend(derived_block)
+            inserted = True
+
+    if not inserted:
+        result = derived_block + result
+
+    return "\n".join(result)
+
+
 _AGG_FIELD_RE = re.compile(
     r"^(SUM|AVG|COUNT|MIN|MAX|COUNT_DISTINCT)\(\$\{TABLE\}\.([^)]+)\)$",
     re.IGNORECASE,
@@ -1035,9 +1087,19 @@ def run_generate_phase(state: dict[str, Any]) -> dict[str, Any]:
             )
 
         is_derived_table = view.get("sql_table_name") is None
+        custom_sql = view.get("_custom_sql")
         parent_view_name: str | None = None
         parent_hint_section = ""
-        if is_derived_table:
+        if custom_sql:
+            parent_hint_section = (
+                f"\n\nIMPORTANT: This is a custom SQL datasource. "
+                f"Use a derived_table block with the following SQL:\n"
+                f"  derived_table: {{\n"
+                f"    sql: {custom_sql} ;;\n"
+                f"  }}\n"
+                f"Do NOT use sql_table_name."
+            )
+        elif is_derived_table:
             parent_view_name = _resolve_parent_view_name(
                 view_name, views, relationships
             )
@@ -1080,6 +1142,15 @@ def run_generate_phase(state: dict[str, Any]) -> dict[str, Any]:
         if hierarchies and output_path in artifacts:
             patched = _inject_hierarchy_lookml(
                 artifacts[output_path], hierarchies)
+            if patched != artifacts[output_path]:
+                artifacts[output_path] = patched
+                write_lookml_file(output_path, patched)
+
+        # Deterministically inject correct custom SQL derived_table block
+        if custom_sql and output_path in artifacts:
+            patched = _fix_custom_sql_derived_table(
+                artifacts[output_path], custom_sql
+            )
             if patched != artifacts[output_path]:
                 artifacts[output_path] = patched
                 write_lookml_file(output_path, patched)

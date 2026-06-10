@@ -80,6 +80,7 @@ class DatasourceInventory(BaseModel):
     server: Optional[str] = None
     db_schema: Optional[str] = None
     table_name: Optional[str] = None
+    custom_sql: Optional[str] = None
     fields: List[FieldRef] = Field(default_factory=list)
     calculated_fields: List[CalculatedFieldInventory] = Field(
         default_factory=list)

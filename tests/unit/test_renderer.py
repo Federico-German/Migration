@@ -89,7 +89,8 @@ def test_embedded_lod_field_excluded_from_render_view():
     """LOD embedded in larger formula → excluded."""
     from tableau_migrate.lookml.renderer import render_view
 
-    ds = _make_ds_with_lod_field("SUM([Sales]) / {FIXED [Region] : SUM([Sales])}")
+    ds = _make_ds_with_lod_field(
+        "SUM([Sales]) / {FIXED [Region] : SUM([Sales])}")
     artifact = render_view(ds)
 
     assert "lod_field" not in artifact.content
@@ -135,3 +136,72 @@ def test_non_lod_field_not_excluded():
 
     assert "sales" in artifact.content
     assert "sales" not in artifact.excluded_fields
+
+
+# ---------------------------------------------------------------------------
+# Task 3.1/3.2/3.3: Custom SQL datasource renders derived_table block
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.unit
+def test_custom_sql_datasource_renders_derived_table():
+    """Custom SQL datasource emits derived_table block, not sql_table_name."""
+    from tableau_migrate.semantic.models import NormalizedDatasource
+    from tableau_migrate.lookml.renderer import render_view
+
+    ds = NormalizedDatasource(
+        id="ds_csql",
+        name="custom_orders",
+        label="Custom Orders",
+        custom_sql="SELECT * FROM orders WHERE active = 1",
+    )
+    artifact = render_view(ds)
+
+    assert "derived_table: {" in artifact.content
+    assert "SELECT * FROM orders WHERE active = 1" in artifact.content
+    assert "sql_table_name:" not in artifact.content
+
+
+@pytest.mark.unit
+def test_regular_datasource_still_renders_sql_table_name():
+    """Regular (non-custom-SQL) datasource still emits sql_table_name."""
+    from tableau_migrate.semantic.models import NormalizedDatasource
+    from tableau_migrate.lookml.renderer import render_view
+
+    ds = NormalizedDatasource(
+        id="ds_reg",
+        name="orders",
+        label="Orders",
+        table_name="ORDERS",
+    )
+    artifact = render_view(ds)
+
+    assert "sql_table_name:" in artifact.content
+    assert "derived_table:" not in artifact.content
+
+
+@pytest.mark.unit
+def test_custom_sql_view_fields_use_table_refs():
+    """Fields in a custom SQL view still use ${TABLE}.field_name refs."""
+    from tableau_migrate.semantic.models import (
+        NormalizedDatasource, NormalizedField,
+    )
+    from tableau_migrate.lookml.renderer import render_view
+
+    field = NormalizedField(
+        id="f_id",
+        name="customer_id",
+        label="Customer ID",
+        datatype="string",
+        role="dimension",
+    )
+    ds = NormalizedDatasource(
+        id="ds_csql",
+        name="custom_orders",
+        label="Custom Orders",
+        custom_sql="SELECT * FROM orders",
+        fields=[field],
+    )
+    artifact = render_view(ds)
+
+    assert "${TABLE}.customer_id" in artifact.content
