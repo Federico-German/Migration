@@ -105,6 +105,85 @@ _ROUND_RE = re.compile(
     re.IGNORECASE,
 )
 
+# ZN(AGG([field])) — composite: must precede simple AGG and simple ZN
+_ZN_AGG_RE = re.compile(
+    r"^ZN\s*\(\s*(SUM|AVG|MIN|MAX|COUNT|COUNTD)\s*\(\s*(\[[^\]]+\])\s*\)\s*\)\s*$",
+    re.IGNORECASE,
+)
+
+# ZN([field]) — simple null-to-zero
+_ZN_RE = re.compile(
+    r"^ZN\s*\(\s*(\[[^\]]+\])\s*\)\s*$",
+    re.IGNORECASE,
+)
+
+# ISNULL([field])
+_ISNULL_RE = re.compile(
+    r"^ISNULL\s*\(\s*(\[[^\]]+\])\s*\)\s*$",
+    re.IGNORECASE,
+)
+
+# IFNULL([field], value_or_field)
+_IFNULL_RE = re.compile(
+    r'^IFNULL\s*\(\s*(\[[^\]]+\])\s*,\s*(.+?)\s*\)\s*$',
+    re.IGNORECASE,
+)
+
+# SUM([f]) / AVG([f]) / MIN([f]) / MAX([f]) / COUNT([f]) / COUNTD([f])
+_SIMPLE_AGG_RE = re.compile(
+    r"^(SUM|AVG|MIN|MAX|COUNT|COUNTD)\s*\(\s*(\[[^\]]+\])\s*\)\s*$",
+    re.IGNORECASE,
+)
+
+_SIMPLE_AGG_MAP = {
+    "SUM": "SUM",
+    "AVG": "AVG",
+    "MIN": "MIN",
+    "MAX": "MAX",
+    "COUNT": "COUNT",
+    "COUNTD": "COUNT(DISTINCT {col})",
+}
+
+# UPPER/LOWER/TRIM/LEN([field]) — single-arg string functions
+_STRING_FUNC_RE = re.compile(
+    r"^(UPPER|LOWER|TRIM|LEN)\s*\(\s*(\[[^\]]+\])\s*\)\s*$",
+    re.IGNORECASE,
+)
+
+_STRING_FUNC_MAP = {
+    "UPPER": "UPPER",
+    "LOWER": "LOWER",
+    "TRIM": "TRIM",
+    "LEN": "LENGTH",
+}
+
+# REPLACE([field], "old", "new")
+_REPLACE_RE = re.compile(
+    r'^REPLACE\s*\(\s*(\[[^\]]+\])\s*,\s*"([^"]*)"\s*,\s*"([^"]*)"\s*\)\s*$',
+    re.IGNORECASE,
+)
+
+# TODAY() / NOW()
+_TODAY_RE = re.compile(r"^TODAY\s*\(\s*\)\s*$", re.IGNORECASE)
+_NOW_RE = re.compile(r"^NOW\s*\(\s*\)\s*$", re.IGNORECASE)
+
+# DATEPART('part', [field])
+_DATEPART_RE = re.compile(
+    r"^DATEPART\s*\(\s*'([^']*)'\s*,\s*(\[[^\]]+\])\s*\)\s*$",
+    re.IGNORECASE,
+)
+
+_DATEPART_MAP = {
+    "year": "YEAR",
+    "quarter": "QUARTER",
+    "month": "MONTH",
+    "day": "DAY",
+    "week": "WEEK",
+    "hour": "HOUR",
+    "minute": "MINUTE",
+    "second": "SECOND",
+}
+
 # Tableau-only functions with no standard SQL equivalent
 _TABLEAU_ONLY_FUNC_RE = re.compile(
     r"\b(DATEPARSE|MAKEDATE|MAKEDATETIME|MAKETIME)\s*\(",
@@ -412,6 +491,128 @@ def translate_formula(
             status="supported",
             sql_candidate=sql,
             reason="Simple row-level arithmetic translated directly.",
+        )
+
+    # --- ZN(AGG([field])) — must precede simple AGG and simple ZN ---
+    m = _ZN_AGG_RE.match(stripped)
+    if m:
+        agg_func = m.group(1).upper()
+        col = _field_name_to_sql(m.group(2))
+        if agg_func == "COUNTD":
+            inner = f"COUNT(DISTINCT {col})"
+        else:
+            inner = f"{agg_func}({col})"
+        sql = f"COALESCE({inner}, 0)"
+        return TranslationResult(
+            status="supported",
+            sql_candidate=sql,
+            reason="ZN(AGG([field])) translated to COALESCE(AGG(col), 0).",
+        )
+
+    # --- ZN([field]) ---
+    m = _ZN_RE.match(stripped)
+    if m:
+        col = _field_name_to_sql(m.group(1))
+        return TranslationResult(
+            status="supported",
+            sql_candidate=f"COALESCE({col}, 0)",
+            reason="ZN([field]) translated to COALESCE(col, 0).",
+        )
+
+    # --- ISNULL([field]) ---
+    m = _ISNULL_RE.match(stripped)
+    if m:
+        col = _field_name_to_sql(m.group(1))
+        return TranslationResult(
+            status="supported",
+            sql_candidate=f"{col} IS NULL",
+            reason="ISNULL([field]) translated to col IS NULL.",
+        )
+
+    # --- IFNULL([field], value) ---
+    m = _IFNULL_RE.match(stripped)
+    if m:
+        col = _field_name_to_sql(m.group(1))
+        replacement = _translate_value(m.group(2).strip())
+        return TranslationResult(
+            status="supported",
+            sql_candidate=f"COALESCE({col}, {replacement})",
+            reason="IFNULL translated to COALESCE.",
+        )
+
+    # --- Simple aggregations: SUM/AVG/MIN/MAX/COUNT/COUNTD([field]) ---
+    m = _SIMPLE_AGG_RE.match(stripped)
+    if m:
+        agg_func = m.group(1).upper()
+        col = _field_name_to_sql(m.group(2))
+        if agg_func == "COUNTD":
+            sql = f"COUNT(DISTINCT {col})"
+        else:
+            sql = f"{agg_func}({col})"
+        return TranslationResult(
+            status="supported",
+            sql_candidate=sql,
+            reason=f"{agg_func} translated to SQL aggregate.",
+        )
+
+    # --- Single-arg string functions: UPPER/LOWER/TRIM/LEN([field]) ---
+    m = _STRING_FUNC_RE.match(stripped)
+    if m:
+        func = m.group(1).upper()
+        col = _field_name_to_sql(m.group(2))
+        sql_func = _STRING_FUNC_MAP[func]
+        return TranslationResult(
+            status="supported",
+            sql_candidate=f"{sql_func}({col})",
+            reason=f"{func} translated to SQL {sql_func}.",
+        )
+
+    # --- REPLACE([field], "old", "new") ---
+    m = _REPLACE_RE.match(stripped)
+    if m:
+        col = _field_name_to_sql(m.group(1))
+        old_val = m.group(2)
+        new_val = m.group(3)
+        sql = f"REPLACE({col}, '{old_val}', '{new_val}')"
+        return TranslationResult(
+            status="supported",
+            sql_candidate=sql,
+            reason="REPLACE translated to SQL REPLACE with single-quoted literals.",
+        )
+
+    # --- TODAY() ---
+    if _TODAY_RE.match(stripped):
+        return TranslationResult(
+            status="supported",
+            sql_candidate="CURRENT_DATE()",
+            reason="TODAY() translated to CURRENT_DATE().",
+        )
+
+    # --- NOW() ---
+    if _NOW_RE.match(stripped):
+        return TranslationResult(
+            status="supported",
+            sql_candidate="CURRENT_TIMESTAMP()",
+            reason="NOW() translated to CURRENT_TIMESTAMP().",
+        )
+
+    # --- DATEPART('part', [field]) ---
+    m = _DATEPART_RE.match(stripped)
+    if m:
+        part_key = m.group(1).lower()
+        col = _field_name_to_sql(m.group(2))
+        sql_part = _DATEPART_MAP.get(part_key)
+        if sql_part is None:
+            return TranslationResult(
+                status="needs_human_review",
+                sql_candidate=None,
+                reason=f"DATEPART part '{part_key}' is not in the known mapping.",
+            )
+        sql = f"EXTRACT({sql_part} FROM {col})"
+        return TranslationResult(
+            status="supported",
+            sql_candidate=sql,
+            reason=f"DATEPART('{part_key}') translated to EXTRACT({sql_part} FROM ...).",
         )
 
     # --- LLM fallback for genuinely ambiguous supported-looking formulas ---

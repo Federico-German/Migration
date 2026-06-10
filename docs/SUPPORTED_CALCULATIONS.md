@@ -117,6 +117,129 @@ Translates to:
 ROUND(discount, 2)
 ```
 
+### Simple Aggregations
+```
+SUM([Sales])
+AVG([Profit Margin])
+COUNTD([Customer ID])
+MIN([Order Date])
+MAX([Discount])
+COUNT([Order ID])
+```
+Translates to:
+```sql
+SUM(sales)
+AVG(profit_margin)
+COUNT(DISTINCT customer_id)
+MIN(order_date)
+MAX(discount)
+COUNT(order_id)
+```
+`COUNTD` maps to `COUNT(DISTINCT ...)`. All six functions are matched as standalone expressions only.
+
+### String Functions
+
+#### UPPER / LOWER / TRIM / LEN
+```
+UPPER([Customer Name])
+LOWER([Category])
+TRIM([Product Name])
+LEN([Description])
+```
+Translates to:
+```sql
+UPPER(customer_name)
+LOWER(category)
+TRIM(product_name)
+LENGTH(description)
+```
+`LEN` maps to `LENGTH` (standard SQL).
+
+#### REPLACE
+```
+REPLACE([Status], "Pending", "In Progress")
+```
+Translates to:
+```sql
+REPLACE(status, 'Pending', 'In Progress')
+```
+Double-quoted string literals are converted to single-quoted SQL literals.
+
+### Date Constants and Functions
+
+#### TODAY / NOW
+```
+TODAY()
+NOW()
+```
+Translates to:
+```sql
+CURRENT_DATE()
+CURRENT_TIMESTAMP()
+```
+
+#### DATEPART
+```
+DATEPART('year', [Order Date])
+DATEPART('month', [Ship Date])
+```
+Translates to:
+```sql
+EXTRACT(YEAR FROM order_date)
+EXTRACT(MONTH FROM ship_date)
+```
+Supported part names: `year`, `quarter`, `month`, `day`, `week`, `hour`, `minute`, `second`.
+Unknown parts (e.g. `iso_week`) produce `needs_human_review`.
+
+### Null-Handling Functions
+
+#### ZN
+```
+ZN([Discount])
+```
+Translates to:
+```sql
+COALESCE(discount, 0)
+```
+
+#### ISNULL
+```
+ISNULL([Ship Date])
+```
+Translates to:
+```sql
+ship_date IS NULL
+```
+
+#### IFNULL
+```
+IFNULL([Preferred Name], "Unknown")
+IFNULL([Discount], 0)
+IFNULL([Preferred Name], [Legal Name])
+```
+Translates to:
+```sql
+COALESCE(preferred_name, 'Unknown')
+COALESCE(discount, 0)
+COALESCE(preferred_name, legal_name)
+```
+The replacement argument may be a string literal, numeric literal, or field reference.
+
+### Wrapped Null Safety — ZN(AGG([field]))
+```
+ZN(SUM([Sales]))
+ZN(AVG([Profit]))
+ZN(COUNTD([Customer ID]))
+```
+Translates to:
+```sql
+COALESCE(SUM(sales), 0)
+COALESCE(AVG(profit), 0)
+COALESCE(COUNT(DISTINCT customer_id), 0)
+```
+Composite pattern matched before both simple `ZN` and simple aggregation patterns.
+Supported inner functions: `SUM`, `AVG`, `MIN`, `MAX`, `COUNT`, `COUNTD`.
+
 ---
 
 ## Unsupported Patterns (documented, not migrated)

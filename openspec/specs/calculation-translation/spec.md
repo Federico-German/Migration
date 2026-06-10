@@ -2,7 +2,7 @@
 
 ### Requirement: Translate the supported subset of Tableau calculated fields
 
-The system SHALL detect and translate the following subset of Tableau calculated fields into SQL or LookML candidates: simple arithmetic, simple string concatenation, simple date truncation, simple aggregate ratios (numerator and denominator both `SUM`-like), basic `IF/THEN/ELSE` for non-nested cases, `IIF` ternary expressions, `CASE/WHEN` with multiple branches, `DATEADD`, `DATEDIFF`, `CONTAINS`, `LEFT`/`RIGHT`, and `ROUND`.
+The system SHALL detect and translate the following subset of Tableau calculated fields into SQL or LookML candidates: simple arithmetic, simple string concatenation, simple date truncation, simple aggregate ratios (numerator and denominator both `SUM`-like), basic `IF/THEN/ELSE` for non-nested cases, `IIF` ternary expressions, `CASE/WHEN` with multiple branches, `DATEADD`, `DATEDIFF`, `CONTAINS`, `LEFT`/`RIGHT`, `ROUND`, **simple aggregations (`SUM`, `AVG`, `MIN`, `MAX`, `COUNT`, `COUNTD`)**, **string functions (`UPPER`, `LOWER`, `TRIM`, `LEN`, `REPLACE`)**, **date constants and functions (`TODAY()`, `NOW()`, `DATEPART`)**, **null-handling functions (`ZN`, `ISNULL`, `IFNULL`)**, and **the composite `ZN(AGG([field]))` wrapped null-safety pattern**.
 
 #### Scenario: Aggregate ratio with divide-by-zero protection
 - **WHEN** a calculated field is `SUM([Profit]) / SUM([Sales])`
@@ -71,6 +71,26 @@ The system SHALL detect and translate the following subset of Tableau calculated
 #### Scenario: No parameter context leaves behavior unchanged
 - **WHEN** `translate_formula()` is called without a `parameters` argument (or with an empty dict)
 - **THEN** all `[FieldName]` references are converted to bare column names as before (backward compatible)
+
+#### Scenario: Simple aggregation formula
+- **WHEN** a calculated field is `SUM([Sales])`, `AVG([Profit])`, `COUNTD([Customer ID])`, `MIN([Date])`, `MAX([Discount])`, or `COUNT([Rows])`
+- **THEN** the system produces the equivalent SQL aggregate (`SUM(sales)`, `AVG(profit)`, `COUNT(DISTINCT customer_id)`, etc.) with `status="supported"`
+
+#### Scenario: String function formula
+- **WHEN** a calculated field is `UPPER([Name])`, `LOWER([Name])`, `TRIM([Name])`, `LEN([Name])`, or `REPLACE([Name], "old", "new")`
+- **THEN** the system produces `UPPER(name)`, `LOWER(name)`, `TRIM(name)`, `LENGTH(name)`, or `REPLACE(name, 'old', 'new')` with `status="supported"`
+
+#### Scenario: Date constant or DATEPART formula
+- **WHEN** a calculated field is `TODAY()`, `NOW()`, or `DATEPART('year', [Date])`
+- **THEN** the system produces `CURRENT_DATE()`, `CURRENT_TIMESTAMP()`, or `EXTRACT(YEAR FROM date)` with `status="supported"`
+
+#### Scenario: Null-handling formula
+- **WHEN** a calculated field is `ZN([field])`, `ISNULL([field])`, or `IFNULL([field], replacement)`
+- **THEN** the system produces `COALESCE(field, 0)`, `field IS NULL`, or `COALESCE(field, replacement)` with `status="supported"`
+
+#### Scenario: Wrapped null-safety formula
+- **WHEN** a calculated field is `ZN(SUM([Sales]))` or `ZN(COUNTD([ID]))`
+- **THEN** the system produces `COALESCE(SUM(sales), 0)` or `COALESCE(COUNT(DISTINCT id), 0)` with `status="supported"`
 
 ### Requirement: Detect and isolate unsupported and high-risk calculations
 
