@@ -16,11 +16,12 @@ context: |
     - CLI: tableau-migrate serve --output-dir --port --open (uvicorn + create_app)
     - Pipeline writes events.jsonl per run; WS tails it (250 ms poll)
     - Run status tracked via marker files: .running, .complete, .failed, .paused
+    - Upload endpoint accepts optional datasource_file (.tds/.tdsx) alongside workbook
 
   Frontend stack (ui/):
     - Next.js 16 (App Router, TypeScript, TailwindCSS)
-    - shadcn/ui components, lucide-react icons
-    - @xyflow/react (React Flow) for semantic graph visualisation
+    - shadcn v4 components (@base-ui/react primitives), lucide-react icons
+    - @xyflow/react (React Flow) + elkjs for semantic graph visualisation with auto-layout
     - react-markdown + remark-gfm for report rendering
     - Pages: / (dashboard), /migrate/[id] (live monitor), /explore/[id] (tabbed explorer),
              /explore/[id]/graph, /explore/[id]/diff

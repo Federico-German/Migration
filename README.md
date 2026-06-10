@@ -120,7 +120,7 @@ If only one file type is present, the tool proceeds with a warning:
 pip install -e ".[dev]"
 ```
 
-Requires Python ≥ 3.12.
+Requires Python ≥ 3.12 and Node.js ≥ 20 (for the web UI).
 
 ## Environment Variables
 
@@ -271,7 +271,7 @@ The FastAPI backend exposes:
 
 | Method | Path | Description |
 |---|---|---|
-| `POST` | `/api/migrations` | Upload a `.twb`/`.twbx` or `.tds`/`.tdsx` and start a new migration run |
+| `POST` | `/api/migrations` | Upload a `.twb`/`.twbx` and start a new migration run (optional `datasource_file` for `.tds`/`.tdsx`) |
 | `GET` | `/api/migrations` | List all migration runs |
 | `GET` | `/api/migrations/{id}/graph` | Semantic graph JSON |
 | `GET` | `/api/migrations/{id}/model` | Normalized semantic model JSON |
@@ -281,6 +281,14 @@ The FastAPI backend exposes:
 | `PUT` | `/api/migrations/{id}/fields/{name}` | Update a field's LookML type |
 | `POST` | `/api/migrations/{id}/decisions` | Submit a human decision |
 | `WS` | `/ws/migrate/{id}` | WebSocket stream of live pipeline events |
+
+## Documentation
+
+| Document | Description |
+|---|---|
+| [`docs/AUDIT_AND_SAFETY.md`](docs/AUDIT_AND_SAFETY.md) | Redaction policy, audit-record schema, validation gates |
+| [`docs/SUPPORTED_CALCULATIONS.md`](docs/SUPPORTED_CALCULATIONS.md) | Every Tableau formula pattern the tool can translate |
+| [`docs/IMPROVEMENTS_FROM_V1.md`](docs/IMPROVEMENTS_FROM_V1.md) | Proposed improvements ported from the v1 codebase |
 
 ## Audit and Safety
 
