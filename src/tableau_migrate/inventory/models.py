@@ -5,6 +5,17 @@ from typing import Dict, List, Optional
 from pydantic import BaseModel, Field, computed_field
 
 
+class JoinInventory(BaseModel):
+    """Represents one join relationship extracted from a Tableau datasource."""
+
+    left_table: str
+    right_table: str
+    join_type: str
+    on_clause: str
+
+    model_config = {"frozen": True}
+
+
 class FieldRef(BaseModel):
     """A lightweight reference to a field used in a worksheet or calculation."""
 
@@ -74,6 +85,8 @@ class DatasourceInventory(BaseModel):
         default_factory=list)
     parameters: List[ParameterInventory] = Field(default_factory=list)
     drill_paths: List[DrillPathInventory] = Field(default_factory=list)
+    joins: List[JoinInventory] = Field(default_factory=list)
+    cols_map: Dict[str, str] = Field(default_factory=dict)
 
     model_config = {"frozen": True}
 

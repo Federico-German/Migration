@@ -1,8 +1,8 @@
-## ADDED Requirements
+## MODIFIED Requirements
 
 ### Requirement: Generate LookML artifacts for supported objects
 
-The system SHALL generate initial LookML files including a model file, one or more view files, explore definitions, dimensions, measures, date dimension groups, parameter blocks, and bin/tier dimensions for supported semantic objects.
+The system SHALL generate initial LookML files including a model file, one or more view files, explore definitions, dimensions, measures, date dimension groups, parameter blocks, and bin/tier dimensions for supported semantic objects. When the semantic layer contains `join_relationships`, the model file SHALL include `join:` blocks inside the appropriate explore definition with `relationship:` and `sql_on:` clauses.
 
 #### Scenario: Data source produces a view file
 - **WHEN** a table-like data source is processed
@@ -52,21 +52,17 @@ The system SHALL generate initial LookML files including a model file, one or mo
 - **WHEN** a field in the semantic model has `lookml_type="parameter"` and `is_parameter=True`
 - **THEN** the renderer emits a `parameter:` block (via `is_parameter` check) and does not emit a `dimension:` or `measure:` block
 
-### Requirement: Exclude unsupported items from valid LookML
+#### Scenario: Multi-table datasource produces separate view files
+- **WHEN** a datasource was split into tables Opportunities, Account, and Owned By
+- **THEN** three separate `.view.lkml` files are generated: `opportunities.view.lkml`, `account.view.lkml`, and `owned_by.view.lkml`
 
-The system SHALL NOT emit any unsupported or `needs_human_review` field as a valid production LookML dimension, measure, or dimension_group, and SHALL document them in the unsupported features report instead.
+#### Scenario: Model file includes join blocks for split datasources
+- **WHEN** the semantic layer has `join_relationships` with Opportunities as the primary view joining Account
+- **THEN** the `migrated.model.lkml` contains an `explore: opportunities` block with a nested `join: account { relationship: many_to_one  sql_on: ... ;; }` block
 
-#### Scenario: Unsupported field is documented, not emitted
-- **WHEN** a field is classified `unsupported` or `needs_human_review`
-- **THEN** no LookML block is written for that field in any view file, and an entry appears in `reports/unsupported_features.md`
-
-### Requirement: Preserve traceability to original Tableau names
-
-The system SHALL preserve the original Tableau display name for each generated LookML object via a `label:` parameter or an inline comment.
-
-#### Scenario: Original Tableau name appears as a label
-- **WHEN** a LookML dimension, measure, or dimension_group is generated
-- **THEN** its `label:` parameter contains the original Tableau display name (or a comment carries the original name when `label:` would conflict)
+#### Scenario: Single-table model file has no join blocks (unchanged)
+- **WHEN** the semantic layer has no `join_relationships`
+- **THEN** the model file contains simple `explore:` blocks with no `join:` children, identical to current behavior
 
 ### Requirement: Organize LookML into a project-like structure
 
@@ -76,18 +72,6 @@ The system SHALL write LookML artifacts under a project-like folder structure wi
 - **WHEN** a migration run completes
 - **THEN** `output/lookml/models/migrated.model.lkml` exists and `output/lookml/views/` contains one `*.view.lkml` per generated view
 
-### Requirement: Validate identifier uniqueness during generation
-
-The system SHALL fail validation when duplicate LookML identifiers exist within the same scope, or SHALL deterministically resolve names so that no duplicates remain.
-
-#### Scenario: Duplicate identifiers cause validation failure
-- **WHEN** two LookML objects in the same view or model would share an identifier
-- **THEN** generation either resolves the collision deterministically (preferred) or validation fails with a clear message referencing both objects
-
-### Requirement: LookML generation is deterministic
-
-The system SHALL produce byte-identical LookML output for identical inputs, excluding timestamps which SHALL NOT appear in LookML files.
-
-#### Scenario: Identical input produces identical LookML
-- **WHEN** the same normalized semantic model is rendered twice
-- **THEN** the resulting `.lkml` files are byte-identical
+#### Scenario: Split datasource views are in the views folder
+- **WHEN** a multi-table datasource is split into 7 views
+- **THEN** all 7 `.view.lkml` files are in `output/lookml/views/`

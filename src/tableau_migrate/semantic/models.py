@@ -5,6 +5,18 @@ from typing import Any, Dict, List, Literal, Optional
 from pydantic import BaseModel, Field
 
 
+class NormalizedJoinRelationship(BaseModel):
+    """A deterministic join relationship extracted from Tableau XML."""
+
+    left_view: str
+    right_view: str
+    join_type: str
+    relationship: str
+    sql_on: str
+
+    model_config = {"frozen": True}
+
+
 class NormalizedField(BaseModel):
     """A normalized field (dimension, measure, or calculated field)."""
 
@@ -51,6 +63,7 @@ class NormalizedDatasource(BaseModel):
     server: Optional[str] = None
     db_schema: Optional[str] = None
     table_name: Optional[str] = None
+    source_table: Optional[str] = None
     fields: List[NormalizedField] = Field(default_factory=list)
     hierarchies: List[NormalizedHierarchy] = Field(default_factory=list)
 
@@ -90,6 +103,9 @@ class NormalizedSemanticLayer(BaseModel):
     dashboards: List[NormalizedDashboard] = Field(default_factory=list)
     worksheets: List[NormalizedWorksheet] = Field(default_factory=list)
     datasources: List[NormalizedDatasource] = Field(default_factory=list)
+    join_relationships: List[NormalizedJoinRelationship] = Field(
+        default_factory=list
+    )
     warnings: List[str] = Field(default_factory=list)
 
     model_config = {"frozen": True}

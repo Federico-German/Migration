@@ -561,6 +561,7 @@ def run_analyze_phase(state: dict[str, Any]) -> dict[str, Any]:
     datasources_iter: list[Any] = []
     use_normalized = False
     ingest_source_type: str = "workbook"
+    _normalized_wb: Any = None
 
     if normalized_model_json:
         try:
@@ -570,6 +571,7 @@ def run_analyze_phase(state: dict[str, Any]) -> dict[str, Any]:
             datasources_iter = list(normalized_wb.datasources)
             ingest_source_type = normalized_wb.source_type or "workbook"
             use_normalized = True
+            _normalized_wb = normalized_wb
         except Exception:
             pass
 
@@ -579,6 +581,7 @@ def run_analyze_phase(state: dict[str, Any]) -> dict[str, Any]:
             wb_inv = WorkbookInventory.model_validate(raw_inventory)
             normalized_wb = normalize_inventory(wb_inv)
             datasources_iter = list(normalized_wb.datasources)
+            _normalized_wb = normalized_wb
         except Exception:
             datasources_iter = []
 
@@ -750,6 +753,21 @@ def run_analyze_phase(state: dict[str, Any]) -> dict[str, Any]:
             token_usage=combined_token_usage,
         )
         reasoning_log.append(dict(record))
+
+    # Merge join_relationships from NormalizedSemanticLayer (deterministic,
+    # extracted from join tree — no LLM calls).
+    if _normalized_wb is not None:
+        for jr in getattr(_normalized_wb, "join_relationships", []):
+            all_relationships.append({
+                "left_view": jr.left_view,
+                "right_view": jr.right_view,
+                "join_field": "",
+                "relationship": jr.relationship,
+                "sql_on": jr.sql_on,
+                "join_type": jr.join_type,
+                "confidence": 1.0,
+                "reasoning": "Join relationship extracted from Tableau XML.",
+            })
 
     semantic_model = {
         "views": all_views,

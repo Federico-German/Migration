@@ -1,7 +1,7 @@
-## ADDED Requirements
+## MODIFIED Requirements
 
 ### Requirement: Extract table metadata from relation elements
-The system SHALL extract `db_schema` and `table_name` from `<relation type="table">` elements nested under `<connection>` in Tableau datasource XML, stripping bracket notation and splitting on `.`.
+The system SHALL extract `db_schema` and `table_name` from `<relation type="table">` elements nested under `<connection>` in Tableau datasource XML, stripping bracket notation and splitting on `.`. When a datasource has `<relation type='join'>` elements, the system SHALL extract metadata from all `<relation type='table'>` leaves in the join tree, not just the first one.
 
 #### Scenario: Relation element with schema and table
 - **WHEN** a datasource contains `<relation name='ORDERS' table='[PUBLIC].[ORDERS]' type='table' />`
@@ -23,28 +23,6 @@ The system SHALL extract `db_schema` and `table_name` from `<relation type="tabl
 - **WHEN** a datasource contains multiple `<relation>` elements including one with `type="table"`
 - **THEN** the extractor uses the first `<relation type="table">` for schema/table extraction
 
-### Requirement: Propagate table metadata through normalization
-The system SHALL carry `db_schema` and `table_name` from `DatasourceInventory` through to `NormalizedDatasource` without modification.
-
-#### Scenario: Schema and table_name pass through normalization
-- **WHEN** a `DatasourceInventory` has `db_schema="PUBLIC"` and `table_name="ORDERS"`
-- **THEN** the resulting `NormalizedDatasource` has `db_schema="PUBLIC"` and `table_name="ORDERS"`
-
-#### Scenario: None values pass through normalization
-- **WHEN** a `DatasourceInventory` has `db_schema=None` and `table_name=None`
-- **THEN** the resulting `NormalizedDatasource` has `db_schema=None` and `table_name=None`
-
-### Requirement: Build qualified sql_table_name in LookML
-The system SHALL construct `sql_table_name` from schema and table_name metadata when available, falling back gracefully.
-
-#### Scenario: Schema and table produce qualified name
-- **WHEN** a `NormalizedDatasource` has `db_schema="PUBLIC"` and `table_name="ORDERS"`
-- **THEN** the rendered LookML contains `sql_table_name: PUBLIC.ORDERS ;;`
-
-#### Scenario: Table only produces unqualified name
-- **WHEN** a `NormalizedDatasource` has `db_schema=None` and `table_name="ORDERS"`
-- **THEN** the rendered LookML contains `sql_table_name: ORDERS ;;`
-
-#### Scenario: No table metadata falls back to datasource name
-- **WHEN** a `NormalizedDatasource` has `db_schema=None` and `table_name=None`
-- **THEN** the rendered LookML contains `sql_table_name: <datasource_name> ;;` using the normalized datasource name
+#### Scenario: Join tree contains multiple table relations
+- **WHEN** a datasource has `<relation type='join'>` elements containing `<relation type='table'>` leaves for tables Opportunity, Account, and User
+- **THEN** the `table_name` on `DatasourceInventory` is set from the primary table (join-tree root), and per-table metadata is available via the `joins` list

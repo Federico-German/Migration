@@ -3,18 +3,31 @@ from __future__ import annotations
 
 import hashlib
 import re
-from typing import List
+from typing import Dict, List, Literal, Tuple
 
-from tableau_migrate.inventory.models import WorkbookInventory
-from typing import Literal
+from tableau_migrate.inventory.models import JoinInventory, WorkbookInventory
 from tableau_migrate.semantic.models import (
     NormalizedDashboard,
     NormalizedDatasource,
     NormalizedField,
     NormalizedHierarchy,
+    NormalizedJoinRelationship,
     NormalizedSemanticLayer,
     NormalizedWorksheet,
 )
+
+
+_TABLEAU_REF_RE = re.compile(
+    r"\[(?P<tbl>[^\]]+)\]\.\[(?P<col>[^\]]+)\]"
+)
+
+_JOIN_TYPE_MAP: Dict[str, str] = {
+    "inner": "many_to_one",
+    "left": "many_to_one",
+    "right": "many_to_one",
+    "full": "full_outer",
+    "cross": "many_to_many",
+}
 
 
 # Tableau clustering generates fields named AdhocCluster:N.
@@ -125,7 +138,7 @@ def normalize_inventory(
     workbook_norm = normalize_identifier(workbook_raw_name)
     workbook_id = generate_id("workbook", workbook_norm)
 
-    normalized_datasources = _normalize_datasources(
+    normalized_datasources, join_relationships = _normalize_datasources(
         inventory, workbook_id, warnings
     )
     normalized_worksheets = _normalize_worksheets(
@@ -143,19 +156,206 @@ def normalize_inventory(
         dashboards=normalized_dashboards,
         worksheets=normalized_worksheets,
         datasources=normalized_datasources,
+        join_relationships=join_relationships,
         warnings=warnings,
     )
+
+
+def _collect_table_names(joins: List[JoinInventory]) -> List[str]:
+    """Return unique table names from a join list, primary (left-most) first.
+
+    Args:
+        joins: List of JoinInventory objects.
+
+    Returns:
+        Ordered list of unique table names (primary table first).
+    """
+    if not joins:
+        return []
+    seen: List[str] = []
+    # Primary is the left_table of the last (innermost / flat) join
+    primary = joins[-1].left_table
+    if primary and primary not in seen:
+        seen.append(primary)
+    for j in joins:
+        if j.left_table and j.left_table not in seen:
+            seen.append(j.left_table)
+        if j.right_table and j.right_table not in seen:
+            seen.append(j.right_table)
+    return seen
+
+
+def _resolve_field_owner(
+    field_name: str,
+    field_label: str,
+    cols_map: Dict[str, str],
+    table_names: List[str],
+    primary_table: str,
+    warnings: List[str],
+) -> str:
+    """Resolve which physical table owns a field using three-tier priority.
+
+    Priority:
+    1. cols_map — display label maps directly to a table name.
+    2. Bracket-qualified name — ``[Table].[Field]`` pattern.
+    3. Fallback to primary table (with warning).
+
+    Args:
+        field_name: Original Tableau bracket field name (e.g. ``[Account].[Fax]``).
+        field_label: Display label (bracket-stripped).
+        cols_map: Dict mapping display name → table name.
+        table_names: All known table names in the join.
+        primary_table: Fallback table name.
+        warnings: Mutable list; warning appended on fallback.
+
+    Returns:
+        The owning table name string.
+    """
+    # Tier 1: cols_map
+    if field_label in cols_map:
+        return cols_map[field_label]
+
+    # Tier 2: bracket-qualified name [Table].[Field]
+    m = _TABLEAU_REF_RE.match(field_name.strip())
+    if m:
+        tbl = m.group("tbl")
+        if tbl in table_names:
+            return tbl
+
+    # Tier 3: fallback
+    warnings.append(
+        f"Field {field_label!r} is unresolvable to a specific table; "
+        f"fallback to primary table {primary_table!r}."
+    )
+    return primary_table
+
+
+def _transform_on_clause(
+    on_clause: str,
+    table_to_view: Dict[str, str],
+) -> str:
+    """Transform Tableau ``[Table].[Field]`` ON clause to LookML ``${view.field}``.
+
+    Non-Tableau clauses (no bracket notation) are returned unchanged.
+
+    Args:
+        on_clause: Raw ON clause string from JoinInventory.
+        table_to_view: Mapping of Tableau table alias → normalized view name.
+
+    Returns:
+        Transformed ON clause string.
+    """
+    def _replace(m: re.Match) -> str:
+        tbl = m.group("tbl")
+        col = m.group("col")
+        view = table_to_view.get(tbl)
+        if view is None:
+            return m.group(0)
+        field_norm = normalize_identifier(col)
+        return f"${{{view}.{field_norm}}}"
+
+    return _TABLEAU_REF_RE.sub(_replace, on_clause)
+
+
+def _split_by_joins(
+    ds: NormalizedDatasource,
+    joins: List[JoinInventory],
+    cols_map: Dict[str, str],
+    workbook_id: str,
+) -> Tuple[List[NormalizedDatasource], List[NormalizedJoinRelationship], List[str]]:
+    """Split a joined NormalizedDatasource into per-table NormalizedDatasource objects.
+
+    Args:
+        ds: The original NormalizedDatasource (fields are all unassigned).
+        joins: Join metadata from extraction.
+        cols_map: Column display name → table name ownership map.
+        workbook_id: Parent workbook ID for stable ID generation.
+
+    Returns:
+        Tuple of (list of split NormalizedDatasource, list of NormalizedJoinRelationship, warnings).
+    """
+    warnings: List[str] = []
+    if not joins:
+        return [ds], [], warnings
+
+    table_names = _collect_table_names(joins)
+    primary_table = table_names[0] if table_names else (ds.label or ds.name)
+
+    # Normalize table alias names → view names (collision-safe)
+    view_names = resolve_collisions(table_names)
+    table_to_view: Dict[str, str] = dict(zip(table_names, view_names))
+
+    # Build per-table field buckets
+    buckets: Dict[str, List[NormalizedField]] = {
+        t: [] for t in table_names
+    }
+    for field in ds.fields:
+        label = field.label
+        orig_name = field.original_tableau_name or field.name
+        owner = _resolve_field_owner(
+            field_name=orig_name,
+            field_label=label,
+            cols_map=cols_map,
+            table_names=table_names,
+            primary_table=primary_table,
+            warnings=warnings,
+        )
+        if owner not in buckets:
+            owner = primary_table
+        buckets[owner].append(field)
+
+    # Build NormalizedDatasource per table
+    result_ds: List[NormalizedDatasource] = []
+    for table_name in table_names:
+        view_name = table_to_view[table_name]
+        ds_id = generate_id("datasource", view_name, parent_id=workbook_id)
+        result_ds.append(
+            NormalizedDatasource(
+                id=ds_id,
+                name=view_name,
+                label=table_name,
+                connection_class=ds.connection_class,
+                dbname=ds.dbname,
+                server=ds.server,
+                db_schema=ds.db_schema,
+                table_name=ds.table_name,
+                source_table=table_name,
+                fields=buckets[table_name],
+                hierarchies=ds.hierarchies,
+            )
+        )
+
+    # Build NormalizedJoinRelationship list
+    result_rels: List[NormalizedJoinRelationship] = []
+    for j in joins:
+        left_view = table_to_view.get(
+            j.left_table, normalize_identifier(j.left_table))
+        right_view = table_to_view.get(
+            j.right_table, normalize_identifier(j.right_table))
+        sql_on = _transform_on_clause(j.on_clause, table_to_view)
+        rel_type = _JOIN_TYPE_MAP.get(j.join_type.lower(), "many_to_one")
+        result_rels.append(NormalizedJoinRelationship(
+            left_view=left_view,
+            right_view=right_view,
+            join_type=j.join_type,
+            relationship=rel_type,
+            sql_on=sql_on,
+        ))
+
+    return result_ds, result_rels, warnings
 
 
 def _normalize_datasources(
     inventory: WorkbookInventory,
     workbook_id: str,
     warnings: List[str],
-) -> List[NormalizedDatasource]:
+) -> Tuple[List[NormalizedDatasource], List[NormalizedJoinRelationship]]:
     ds_raw_names = [ds.name for ds in inventory.datasources]
     ds_norm_names = resolve_collisions(ds_raw_names)
 
-    result = []
+    result: List[NormalizedDatasource] = []
+    all_join_relationships: List[NormalizedJoinRelationship] = []
+
     for ds, ds_norm in zip(inventory.datasources, ds_norm_names):
         label = ds.caption or ds.name
         if not ds.caption:
@@ -280,22 +480,30 @@ def _normalize_datasources(
                 )
             )
 
-        result.append(
-            NormalizedDatasource(
-                id=ds_id,
-                name=ds_norm,
-                label=label,
-                connection_class=ds.connection_class,
-                dbname=ds.dbname,
-                server=ds.server,
-                db_schema=ds.db_schema,
-                table_name=ds.table_name,
-                fields=norm_fields,
-                hierarchies=norm_hierarchies,
-            )
+        norm_ds = NormalizedDatasource(
+            id=ds_id,
+            name=ds_norm,
+            label=label,
+            connection_class=ds.connection_class,
+            dbname=ds.dbname,
+            server=ds.server,
+            db_schema=ds.db_schema,
+            table_name=ds.table_name,
+            fields=norm_fields,
+            hierarchies=norm_hierarchies,
         )
 
-    return result
+        if ds.joins:
+            split_ds, split_rels, split_warnings = _split_by_joins(
+                norm_ds, list(ds.joins), dict(ds.cols_map), workbook_id
+            )
+            result.extend(split_ds)
+            all_join_relationships.extend(split_rels)
+            warnings.extend(split_warnings)
+        else:
+            result.append(norm_ds)
+
+    return result, all_join_relationships
 
 
 def _normalize_worksheets(

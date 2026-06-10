@@ -17,6 +17,7 @@ from tableau_migrate.inventory.models import (
     DatasourceInventory,
     DrillPathInventory,
     FieldRef,
+    JoinInventory,
     ParameterInventory,
     WorkbookInventory,
     WorksheetInventory,
@@ -83,6 +84,14 @@ def _extract_datasources(
             warnings.append(
                 f"Data source {name!r} has no <connection> element."
             )
+
+        joins: List[JoinInventory] = []
+        cols_map: Dict[str, str] = {}
+        if conn_el is not None:
+            root_rel = conn_el.find("relation")
+            if root_rel is not None and root_rel.get("type") == "join":
+                joins = _extract_joins(root_rel)
+            cols_map = _extract_cols_map(ds_el)
 
         fields: List[FieldRef] = []
         calculated_fields: List[CalculatedFieldInventory] = []
@@ -168,6 +177,8 @@ def _extract_datasources(
                 calculated_fields=calculated_fields,
                 parameters=parameters,
                 drill_paths=drill_paths,
+                joins=joins,
+                cols_map=cols_map,
             )
         )
 
@@ -444,6 +455,108 @@ def _extract_relation_metadata(
         parts = raw_table.split(".", 1)
         return parts[0], parts[1]
     return None, raw_table or None
+
+
+def _extract_joins(root_rel: Element) -> List[JoinInventory]:
+    """Recursively flatten a Tableau join tree into JoinInventory entries.
+
+    Each join node in the tree produces one JoinInventory.  The
+    ``left_table`` for a join is the deepest left-most
+    ``<relation type='table'>`` leaf; the ``right_table`` is the direct
+    ``<relation type='table'>`` child on the right side.
+
+    Args:
+        root_rel: The root ``<relation>`` element (may be join or table).
+
+    Returns:
+        Flat list of JoinInventory objects, outermost join first.
+    """
+    result: List[JoinInventory] = []
+    _flatten_join(root_rel, result)
+    return result
+
+
+def _flatten_join(
+    rel: Element, result: List[JoinInventory]
+) -> None:
+    """Recursive helper for _extract_joins."""
+    if rel.get("type") != "join":
+        return
+
+    rel_children = [c for c in rel if c.tag == "relation"]
+    if len(rel_children) < 2:
+        return
+
+    left_child = rel_children[0]
+    right_child = rel_children[-1]
+
+    left_table = _deepest_left_table(left_child)
+    right_table = right_child.get("name") or right_child.get("table", "")
+    if not right_table:
+        right_table = _deepest_left_table(right_child) or ""
+
+    join_type = rel.get("join") or "inner"
+
+    clause = rel.find("clause")
+    ops: List[str] = []
+    if clause is not None:
+        for expr in clause.findall(".//expression"):
+            op = expr.get("op", "")
+            if op and op != "=":
+                ops.append(op)
+    on_clause = " = ".join(ops) if ops else ""
+
+    result.append(JoinInventory(
+        left_table=left_table or "",
+        right_table=right_table,
+        join_type=join_type,
+        on_clause=on_clause,
+    ))
+
+    if left_child.get("type") == "join":
+        _flatten_join(left_child, result)
+
+
+def _deepest_left_table(rel: Element) -> str:
+    """Return the name of the deepest left-most table leaf in a relation tree."""
+    if rel.get("type") == "table":
+        return rel.get("name") or rel.get("table", "")
+    children = [c for c in rel if c.tag == "relation"]
+    if children:
+        return _deepest_left_table(children[0])
+    return ""
+
+
+def _extract_cols_map(ds_el: Element) -> Dict[str, str]:
+    """Extract the <cols> map from a datasource element.
+
+    Returns a dict mapping display column name (bracket-stripped) to
+    the owning table name extracted from the value ``[Table].[Field]``.
+
+    Args:
+        ds_el: The ``<datasource>`` element.
+
+    Returns:
+        Dict ``{display_name: table_name}`` or empty dict.
+    """
+    result: Dict[str, str] = {}
+    cols_el = ds_el.find("cols")
+    if cols_el is None:
+        conn_el = ds_el.find("connection")
+        if conn_el is not None:
+            cols_el = conn_el.find("cols")
+    if cols_el is None:
+        return result
+    for map_el in cols_el.findall("map"):
+        key = map_el.get("key", "")
+        value = map_el.get("value", "")
+        stripped_key = key.strip("[]")
+        if not stripped_key or not value:
+            continue
+        table_part = value.strip("[]").split("].[")
+        if table_part:
+            result[stripped_key] = table_part[0].strip("[]")
+    return result
 
 
 _FIELD_REF_RE = re.compile(r"\[([^\[\]]+)\]")

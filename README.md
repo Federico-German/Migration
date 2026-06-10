@@ -64,7 +64,7 @@ The migration pipeline is a **LangGraph `StateGraph`** with five nodes:
 ```
 
 - **ingest** — deterministic XML parsing of `.twb`/`.twbx` and `.tds`/`.tdsx` files; accepts a folder or a single file; builds raw inventory, merges TDS into workbook if both are present, and produces a `NormalizedSemanticLayer` with a `source_type` of `"workbook"`, `"datasource"`, or `"combined"`.
-- **analyze** — LLM-driven ReAct loop; enriches fields with LookML types, SQL, labels, confidence scores, and relationships. Produces an `EnrichedSemanticModel` (Pydantic schema).
+- **analyze** — LLM-driven ReAct loop; enriches fields with LookML types, SQL, labels, confidence scores, and relationships. Deterministically merges `join_relationships` extracted from the Tableau join tree (no LLM call). Produces an `EnrichedSemanticModel` (Pydantic schema).
 - **decide** — classifies high-risk fields, logs decisions, flags unsupported features.
 - **generate** — LLM-driven ReAct loop; writes `.lkml` files using the enriched model and a curated knowledge base.
 - **validate** — deterministic checks (syntax, duplicates, secret-leak detection, audit coverage); triggers refinement if needed.
@@ -228,8 +228,8 @@ A successful `migrate` run produces:
   normalized_semantic_model.json
   semantic_graph.json
   lookml/
-    models/migrated.model.lkml
-    views/*.view.lkml
+    models/migrated.model.lkml     ← includes join: blocks for multi-table sources
+    views/*.view.lkml              ← one file per table when datasource has joins
   reports/
     migration_report.md
     decision_log.md
@@ -317,6 +317,24 @@ Test markers:
 | `llm` | Calls the real OpenAI API (requires `OPENAI_API_KEY`) |
 
 The `ui/e2e/` directory contains Playwright browser tests for the web UI (`migration-flow.spec.ts`, `edge-case-twbx.spec.ts`).
+
+## Multi-table Datasource Splitting
+
+When a Tableau datasource contains a **join tree** (multiple physical tables joined together), `tableau-migrate` deterministically splits it into one `NormalizedDatasource` per physical table — no LLM calls involved.
+
+### How it works
+
+1. **Extraction** — `_extract_joins()` recursively flattens the Tableau `<relation type='join'>` XML tree into a flat list of `JoinInventory` edges. `_extract_cols_map()` reads the `<cols>` element to build a display-name → table-name ownership map.
+2. **Normalization** — `_split_by_joins()` assigns each field to its owning table using three-tier resolution:
+   - **Tier 1** — `cols_map` (display label → table)
+   - **Tier 2** — bracket-qualified name `[Table].[Field]`
+   - **Tier 3** — fallback to primary table (with warning)
+3. **Join relationships** — `NormalizedJoinRelationship` objects are produced with transformed ON clauses (`[Table].[Field]` → `${view.field}`) and merged into the semantic layer.
+4. **LookML output** — each split table becomes its own `.view.lkml` file; the model file gets `join:` blocks with `type:`, `relationship:`, and `sql_on:` inside the correct `explore:`.
+
+### Single-table datasources
+
+Datasources with no join tree are unaffected — they produce exactly one view file as before, with no join blocks in the model.
 
 ## Out-of-scope Features
 
