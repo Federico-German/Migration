@@ -54,14 +54,10 @@ def get_model(run_id: str, request: Request) -> Any:
 def get_lookml(run_id: str, request: Request) -> dict[str, str]:
     run = _run_dir(request, run_id)
     result: dict[str, str] = {}
-    # Scan lookml/ subdirectory if it exists
     lookml_root = run / "lookml"
     if lookml_root.exists():
         for f in lookml_root.rglob("*.lkml"):
             result[str(f.relative_to(run))] = f.read_text()
-    # Also scan run root directly (generate phase writes here)
-    for f in run.glob("*.lkml"):
-        result[f.name] = f.read_text()
     if not result:
         raise HTTPException(status_code=404, detail="LookML not found")
     return result
