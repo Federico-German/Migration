@@ -11,6 +11,7 @@ import uvicorn
 import yaml
 from dotenv import load_dotenv
 
+from tableau_migrate.config import load_config as _parse_config
 from tableau_migrate.pipeline import run_pipeline
 from tableau_migrate.validation.runner import run_validation
 
@@ -131,7 +132,8 @@ def migrate(
         )
         raise typer.Exit(code=EXIT_CONFIG_ERROR)
 
-    cfg = _load_config(config)
+    raw_cfg = _load_config(config)
+    parsed_cfg = _parse_config(config)
 
     effective_input_path = input_file
     if input_mode == "offline" and effective_input_path is None:
@@ -142,7 +144,11 @@ def migrate(
         run_pipeline(
             input_path=effective_input_path or output,
             output_dir=output,
-            mode=cfg.get("mode", mode),
+            mode=raw_cfg.get("mode", mode),
+            extra_config={
+                "llm_provider": parsed_cfg.llm.provider,
+                "llm_model": parsed_cfg.llm.model,
+            },
         )
     except Exception as exc:
         typer.echo(f"Migration failed: {exc}", err=True)
@@ -171,6 +177,9 @@ def serve(
     open_browser: bool = typer.Option(
         False, "--open", help="Open browser on startup"
     ),
+    config: Optional[Path] = typer.Option(
+        None, "--config", help="Path to config.yaml for server-wide defaults"
+    ),
 ) -> None:
     """Start the FastAPI + UI server."""
     if not output_dir.exists():
@@ -182,7 +191,9 @@ def serve(
 
     from tableau_migrate.api.server import create_app
 
-    api_app = create_app(output_root=str(output_dir))
+    server_config = _load_config(config) if config else {}
+    api_app = create_app(output_root=str(output_dir),
+                         server_config=server_config)
 
     if open_browser:
         webbrowser.open(f"http://localhost:{port}")

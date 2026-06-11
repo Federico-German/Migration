@@ -45,12 +45,19 @@ _DEFAULTS = {
     },
     "llm": {
         "provider": "openai",
-        "model": "gpt-4.1",
+        "model": None,
         "temperature": 0,
         "max_retries": 3,
         "timeout_seconds": 60,
     },
 }
+
+_PROVIDER_DEFAULTS: dict[str, str] = {
+    "openai": "gpt-4.1",
+    "anthropic": "claude-sonnet-4-20250514",
+}
+
+_SUPPORTED_PROVIDERS = frozenset(_PROVIDER_DEFAULTS)
 
 
 # --------------------------------------------------------------------------- #
@@ -75,7 +82,7 @@ class LookMLConfig(BaseModel):
 
 class LLMConfig(BaseModel):
     provider: str = _DEFAULTS["llm"]["provider"]
-    model: str = _DEFAULTS["llm"]["model"]
+    model: Optional[str] = _DEFAULTS["llm"]["model"]
     temperature: int = _DEFAULTS["llm"]["temperature"]
     max_retries: int = _DEFAULTS["llm"]["max_retries"]
     timeout_seconds: int = _DEFAULTS["llm"]["timeout_seconds"]
@@ -83,11 +90,18 @@ class LLMConfig(BaseModel):
     @field_validator("provider")
     @classmethod
     def _validate_provider(cls, v: str) -> str:
-        if v != "openai":
+        if v not in _SUPPORTED_PROVIDERS:
+            supported = "', '".join(sorted(_SUPPORTED_PROVIDERS))
             raise ValueError(
-                f"llm.provider '{v}' is not supported for this POC; only 'openai' is accepted"
+                f"llm.provider '{v}' is not supported; accepted values: '{supported}'"
             )
         return v
+
+    @model_validator(mode="after")
+    def _resolve_model_default(self) -> "LLMConfig":
+        if not self.model:
+            self.model = _PROVIDER_DEFAULTS[self.provider]
+        return self
 
 
 # --------------------------------------------------------------------------- #
@@ -113,12 +127,22 @@ class MigrationConfig(BaseModel):
         return v
 
     def validate_credentials(self, requires_llm: bool) -> None:
-        """Raise MissingCredentialsError if LLM is required but OPENAI_API_KEY is unset."""
-        if requires_llm and not os.environ.get("OPENAI_API_KEY"):
-            raise MissingCredentialsError(
-                "OPENAI_API_KEY environment variable is not set but LLM features are required. "
-                "Set the variable or run with LLM features disabled."
-            )
+        """Raise MissingCredentialsError if LLM is required but the provider API key is unset."""
+        if not requires_llm:
+            return
+        provider = self.llm.provider
+        if provider == "anthropic":
+            if not os.environ.get("ANTHROPIC_API_KEY"):
+                raise MissingCredentialsError(
+                    "ANTHROPIC_API_KEY environment variable is not set but LLM features are required. "
+                    "Set the variable or run with LLM features disabled."
+                )
+        else:
+            if not os.environ.get("OPENAI_API_KEY"):
+                raise MissingCredentialsError(
+                    "OPENAI_API_KEY environment variable is not set but LLM features are required. "
+                    "Set the variable or run with LLM features disabled."
+                )
 
 
 # --------------------------------------------------------------------------- #

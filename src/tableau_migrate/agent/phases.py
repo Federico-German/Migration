@@ -15,6 +15,7 @@ import time
 from pathlib import Path
 from typing import Any
 
+from tableau_migrate.config import _PROVIDER_DEFAULTS
 from tableau_migrate.decisions.engine import DecisionEngine, DecisionItem
 from tableau_migrate.agent.baseline import build_deterministic_baseline
 from tableau_migrate.agent.descriptions import _enrich_descriptions
@@ -606,7 +607,12 @@ def run_analyze_phase(state: dict[str, Any]) -> dict[str, Any]:
     if run_logger:
         run_logger.emit({"event": "phase_start", "phase": "analyze"})
 
-    llm = state.get("config", {}).get("llm") or build_chat_model()
+    _cfg = state.get("config", {})
+    _provider = _cfg.get("llm_provider", "openai")
+    _model = _cfg.get("llm_model") or _PROVIDER_DEFAULTS.get(
+        _provider, "gpt-4.1")
+    llm = _cfg.get("llm") or build_chat_model(
+        provider=_provider, model_name=_model)
 
     # Prefer normalized_model from ingest phase; fall back to raw_inventory
     normalized_model_json: str = state.get("normalized_model", "")
@@ -1055,7 +1061,12 @@ def run_generate_phase(state: dict[str, Any]) -> dict[str, Any]:
     if run_logger:
         run_logger.emit({"event": "phase_start", "phase": "generate"})
 
-    llm = state.get("config", {}).get("llm") or build_chat_model()
+    _cfg = state.get("config", {})
+    _provider = _cfg.get("llm_provider", "openai")
+    _model = _cfg.get("llm_model") or _PROVIDER_DEFAULTS.get(
+        _provider, "gpt-4.1")
+    llm = _cfg.get("llm") or build_chat_model(
+        provider=_provider, model_name=_model)
     semantic_model: dict[str, Any] = state.get("semantic_model", {})
     output_dir: str = state.get("output_dir", "/tmp/lookml_output")
     refinement_feedback: str = state.get("refinement_feedback", "")

@@ -16,37 +16,56 @@ _SENSITIVE_KEYS = frozenset({
 })
 
 _DEFAULT_MODEL = "gpt-4.1"
+_DEFAULT_PROVIDER = "openai"
+
+_PROVIDER_API_KEY_ENV: dict[str, str] = {
+    "openai": "OPENAI_API_KEY",
+    "anthropic": "ANTHROPIC_API_KEY",
+}
 
 
 class MissingAPIKeyError(ValueError):
-    """Raised when OPENAI_API_KEY is not set or is empty."""
+    """Raised when the provider API key env var is not set or is empty."""
 
 
 def build_chat_model(
     model_name: str = _DEFAULT_MODEL,
     temperature: float = 0,
+    provider: str = _DEFAULT_PROVIDER,
     **kwargs: Any,
 ):
-    """Build a LangChain ChatOpenAI instance for the migration agent.
+    """Build a LangChain chat model instance for the migration agent.
 
-    Reads the API key from the ``OPENAI_API_KEY`` environment variable.
+    Dispatches to ``ChatOpenAI`` or ``ChatAnthropic`` based on ``provider``.
+    Reads the API key from the appropriate environment variable.
 
     Args:
-        model_name: The OpenAI model name to use.
+        model_name: The model name to use.
         temperature: Sampling temperature. Defaults to 0 for determinism.
-        **kwargs: Additional kwargs forwarded to ChatOpenAI.
+        provider: LLM provider — ``"openai"`` (default) or ``"anthropic"``.
+        **kwargs: Additional kwargs forwarded to the chat model constructor.
 
     Returns:
-        A configured ``ChatOpenAI`` instance.
+        A configured ``ChatOpenAI`` or ``ChatAnthropic`` instance.
 
     Raises:
-        MissingAPIKeyError: If OPENAI_API_KEY is not set or empty.
+        MissingAPIKeyError: If the provider API key env var is not set or empty.
     """
-    api_key = os.environ.get("OPENAI_API_KEY", "").strip()
+    env_var = _PROVIDER_API_KEY_ENV.get(provider, "OPENAI_API_KEY")
+    api_key = os.environ.get(env_var, "").strip()
     if not api_key:
         raise MissingAPIKeyError(
-            "OPENAI_API_KEY environment variable is not set or empty. "
+            f"{env_var} environment variable is not set or empty. "
             "Set it before running the migration agent."
+        )
+
+    if provider == "anthropic":
+        from langchain_anthropic import ChatAnthropic
+        return ChatAnthropic(
+            model=model_name,
+            temperature=temperature,
+            api_key=api_key,
+            **kwargs,
         )
 
     from langchain_openai import ChatOpenAI

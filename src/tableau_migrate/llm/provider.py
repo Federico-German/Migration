@@ -208,6 +208,11 @@ def get_llm_provider(
     """
     if provider_name == "openai":
         return OpenAIProvider(api_key=api_key, **kwargs)
+    if provider_name == "anthropic":
+        raise NotImplementedError(
+            "AnthropicProvider is not yet implemented in the SDK path. "
+            "Use build_chat_model(provider='anthropic') from agent.llm for LangChain-based usage."
+        )
     raise ValueError(
-        f"Unknown LLM provider {provider_name!r}. Supported: 'openai'."
+        f"Unknown LLM provider {provider_name!r}. Supported: 'openai', 'anthropic'."
     )

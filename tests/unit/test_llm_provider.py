@@ -25,6 +25,15 @@ def test_unknown_provider_raises():
         get_llm_provider("unknown_llm", api_key="x")
 
 
+@pytest.mark.unit
+def test_anthropic_provider_raises_not_implemented():
+    """11.1b get_llm_provider('anthropic') raises NotImplementedError (forward compat)."""
+    from tableau_migrate.llm.provider import get_llm_provider
+
+    with pytest.raises(NotImplementedError):
+        get_llm_provider("anthropic", api_key="sk-ant-test")
+
+
 # ---------------------------------------------------------------------------
 # 11.2  LLM call uses temperature=0 by default
 # ---------------------------------------------------------------------------

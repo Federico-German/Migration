@@ -1,0 +1,23 @@
+llm:
+  provider: anthropic
+  model: claude-sonnet-4-20250514
+  temperature: 0
+  max_retries: 3
+  timeout_seconds: 60
+
+mode: auto
+target: lookml
+confidence_threshold: 0.75
+
+naming:
+  case: snake_case
+  preserve_labels: true
+
+defaults:
+  unsupported_behavior: document_only
+  ambiguous_field_behavior: mark_needs_review
+  divide_by_zero_behavior: nullif
+
+lookml:
+  model_name: migrated
+  connection_name: placeholder_connection

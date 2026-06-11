@@ -72,12 +72,17 @@ async def _run_pipeline_background(
 ) -> None:
     """Run the migration pipeline in a background thread."""
     input_dir = run_dir / "input"
+    llm_cfg = config.get("llm", {})
     await asyncio.to_thread(
         run_pipeline,
         input_path=input_dir,
         output_dir=run_dir,
         run_id=run_id,
         mode=config.get("mode", "auto"),
+        extra_config={
+            "llm_provider": llm_cfg.get("provider", "openai"),
+            "llm_model": llm_cfg.get("model") or None,
+        },
     )
 
 
@@ -118,9 +123,18 @@ async def upload_migration(
             ds_dest.write_bytes(ds_contents)
 
     try:
-        config_data: dict[str, Any] = json.loads(config) if config else {}
+        request_config: dict[str, Any] = json.loads(config) if config else {}
     except json.JSONDecodeError:
-        config_data = {}
+        request_config = {}
+
+    server_config: dict[str, Any] = getattr(
+        request.app.state, "server_config", {})
+    config_data: dict[str, Any] = {**server_config, **request_config}
+    if "llm" in server_config or "llm" in request_config:
+        config_data["llm"] = {
+            **server_config.get("llm", {}),
+            **request_config.get("llm", {}),
+        }
 
     background_tasks.add_task(
         _run_pipeline_background, run_dir, run_id, config_data

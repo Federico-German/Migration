@@ -124,11 +124,12 @@ Requires Python ≥ 3.12 and Node.js ≥ 20 (for the web UI).
 
 ## Environment Variables
 
-| Variable | Required | Description |
+| Variable | Required when | Description |
 |---|---|---|
-| `OPENAI_API_KEY` | Only for LLM-assisted features | OpenAI API key. Never logged or emitted to any output file. |
+| `OPENAI_API_KEY` | `llm.provider: openai` (default) | OpenAI API key. Never logged or emitted to any output file. |
+| `ANTHROPIC_API_KEY` | `llm.provider: anthropic` | Anthropic API key. Never logged or emitted to any output file. |
 
-Copy `.env.example` to `.env` and fill in values.
+Only the key for your configured provider is required. Copy `.env.example` to `.env` and fill in values.
 
 ## CLI Usage
 
@@ -209,10 +210,15 @@ tableau-migrate serve --output-dir ./output
 # or: make serve
 ```
 
-Use `--port` and `--open` to customise:
+Use `--port`, `--open`, and `--config` to customise:
 ```bash
 tableau-migrate serve --output-dir ./output --port 9000 --open
+
+# Use a config file as server-wide default for all migration runs
+tableau-migrate serve --output-dir ./output --config config.yaml
 ```
+
+When `--config` is supplied, its `llm` settings apply to every run. Per-request config (sent in the `POST /api/migrations` `config` field) takes precedence over the server default.
 
 ## Exit Codes
 
@@ -332,7 +338,7 @@ Test markers:
 |---|---|
 | `unit` | Fast, no network, no LLM |
 | `integration` | End-to-end using fixture files |
-| `llm` | Calls the real OpenAI API (requires `OPENAI_API_KEY`) |
+| `llm` | Calls a real LLM API (requires `OPENAI_API_KEY` or `ANTHROPIC_API_KEY`) |
 
 The `ui/e2e/` directory contains Playwright browser tests for the web UI (`migration-flow.spec.ts`, `edge-case-twbx.spec.ts`).
 
@@ -396,11 +402,20 @@ lookml:
   model_name: migrated
   connection_name: placeholder_connection
 llm:
-  provider: openai
-  model: gpt-4.1
+  provider: openai              # openai | anthropic
+  model: gpt-4.1               # default: gpt-4.1 (openai) or claude-sonnet-4-20250514 (anthropic)
   temperature: 0
   max_retries: 3
   timeout_seconds: 60
 ```
 
-All keys are optional — defaults are applied for any missing values.
+All keys are optional — defaults are applied for any missing values. When `model` is omitted, the default for the selected provider is used automatically.
+
+### Switching to Anthropic
+
+```yaml
+llm:
+  provider: anthropic
+```
+
+Requires `ANTHROPIC_API_KEY` in your environment. The `model` key defaults to `claude-sonnet-4-20250514` when omitted.

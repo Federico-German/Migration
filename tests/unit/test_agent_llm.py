@@ -72,6 +72,45 @@ class TestAPIKeyFromEnvironment:
         assert "sk-should-not-appear" not in repr_str
 
 
+class TestAnthropicProviderDispatch:
+    """build_chat_model dispatches to ChatAnthropic when provider='anthropic'."""
+
+    def test_build_chat_model_anthropic_returns_chat_anthropic(self, monkeypatch):
+        monkeypatch.setenv("ANTHROPIC_API_KEY", "sk-ant-test")
+        from langchain_anthropic import ChatAnthropic
+        model = build_chat_model(provider="anthropic")
+        assert isinstance(model, ChatAnthropic)
+
+    def test_build_chat_model_openai_still_returns_chat_openai(self, monkeypatch):
+        monkeypatch.setenv("OPENAI_API_KEY", "sk-test-key")
+        from langchain_openai import ChatOpenAI
+        model = build_chat_model(provider="openai")
+        assert isinstance(model, ChatOpenAI)
+
+    def test_default_provider_is_openai_backward_compat(self, monkeypatch):
+        monkeypatch.setenv("OPENAI_API_KEY", "sk-test-key")
+        from langchain_openai import ChatOpenAI
+        model = build_chat_model()
+        assert isinstance(model, ChatOpenAI)
+
+    def test_missing_anthropic_api_key_raises_error(self, monkeypatch):
+        monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)
+        with pytest.raises(MissingAPIKeyError) as exc_info:
+            build_chat_model(provider="anthropic")
+        assert "ANTHROPIC_API_KEY" in str(exc_info.value)
+
+    def test_empty_anthropic_api_key_raises_error(self, monkeypatch):
+        monkeypatch.setenv("ANTHROPIC_API_KEY", "")
+        with pytest.raises(MissingAPIKeyError):
+            build_chat_model(provider="anthropic")
+
+    def test_anthropic_model_name_passed_through(self, monkeypatch):
+        monkeypatch.setenv("ANTHROPIC_API_KEY", "sk-ant-test")
+        model = build_chat_model(provider="anthropic",
+                                 model_name="claude-sonnet-4-20250514")
+        assert model.model == "claude-sonnet-4-20250514"
+
+
 class TestSensitiveMetadataRedaction:
     """Sensitive fields are redacted before reaching LLM context."""
 
