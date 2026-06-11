@@ -47,6 +47,163 @@ class TestCategoryToLookmlMap:
         assert expected.issubset(set(CATEGORY_TO_LOOKML_MAP.keys()))
 
 
+# ---------------------------------------------------------------------------
+# Option A fix: count measures must have sql=None in field dict
+# ---------------------------------------------------------------------------
+
+class TestCountMeasureSqlCleared:
+    """sql must be None for measure_type=count to prevent LLM confusion."""
+
+    def _build_count_field(self):
+        from tableau_migrate.agent.baseline import build_deterministic_baseline
+        from tableau_migrate.semantic.models import (
+            NormalizedDatasource,
+            NormalizedField,
+        )
+        ds = NormalizedDatasource(
+            id="ds-1",
+            name="customers",
+            label="Customers",
+            fields=[
+                NormalizedField(
+                    id="f-1",
+                    name="customers_count",
+                    label="Customers Count",
+                    datatype="integer",
+                    role="measure",
+                ),
+            ],
+        )
+        result = build_deterministic_baseline(ds)
+        view = result["views"][0]
+        return next(
+            f for f in view["fields"] if "count" in f["name"].lower()
+        )
+
+    def test_count_measure_sql_is_none(self):
+        """A measure with measure_type=count must have sql=None."""
+        field = self._build_count_field()
+        assert field["measure_type"] == "count"
+        assert field["sql"] is None, (
+            f"Expected sql=None for count measure, got {field['sql']!r}"
+        )
+
+    def test_sum_measure_sql_is_preserved(self):
+        """A measure with measure_type=sum must retain its sql expression."""
+        from tableau_migrate.agent.baseline import build_deterministic_baseline
+        from tableau_migrate.semantic.models import (
+            NormalizedDatasource,
+            NormalizedField,
+        )
+        ds = NormalizedDatasource(
+            id="ds-1",
+            name="orders",
+            label="Orders",
+            fields=[
+                NormalizedField(
+                    id="f-1",
+                    name="orders_value",
+                    label="Orders Value",
+                    datatype="real",
+                    role="measure",
+                ),
+            ],
+        )
+        result = build_deterministic_baseline(ds)
+        view = result["views"][0]
+        field = next(
+            f for f in view["fields"] if "value" in f["name"].lower()
+        )
+        assert field["measure_type"] == "sum"
+        assert field["sql"] is not None
+
+
+# ---------------------------------------------------------------------------
+# String-returning formula with aggregate SQL must be unsupported
+# (prevents LookML dimension: with SUM/COUNT in sql: → retry loop)
+# ---------------------------------------------------------------------------
+
+class TestStringAggDimensionUnsupported:
+    """A string-typed calc field containing aggregates must be unsupported."""
+
+    def _build_is_profitable_field(self):
+        from tableau_migrate.agent.baseline import build_deterministic_baseline
+        from tableau_migrate.semantic.models import (
+            NormalizedDatasource,
+            NormalizedField,
+        )
+        ds = NormalizedDatasource(
+            id="ds-1",
+            name="sales_analytics",
+            label="Sales Analytics",
+            fields=[
+                NormalizedField(
+                    id="f-1",
+                    name="is_profitable",
+                    label="Is Profitable",
+                    datatype="string",
+                    role="dimension",
+                    formula=(
+                        'IF SUM([Profit]) > 0 THEN "Yes" ELSE "No" END'
+                    ),
+                ),
+            ],
+        )
+        result = build_deterministic_baseline(ds)
+        view = result["views"][0]
+        return next(
+            f for f in view["fields"]
+            if f["name"] == "is_profitable"
+        )
+
+    def test_string_agg_dimension_is_unsupported(self):
+        """String calc with aggregate SQL → lookml_type=unsupported."""
+        field = self._build_is_profitable_field()
+        assert field["lookml_type"] == "unsupported", (
+            f"Expected unsupported, got {field['lookml_type']!r}"
+        )
+
+    def test_string_agg_dimension_needs_human_review(self):
+        """String calc with aggregate SQL → needs_human_review=True."""
+        field = self._build_is_profitable_field()
+        assert field["needs_human_review"] is True
+
+    def test_string_agg_dimension_migration_risk_high(self):
+        """String calc with aggregate SQL → migration_risk=high."""
+        field = self._build_is_profitable_field()
+        assert field["migration_risk"] == "high"
+
+    def test_numeric_agg_dimension_still_promoted_to_measure(self):
+        """Numeric calc with aggregate SQL is still promoted to measure."""
+        from tableau_migrate.agent.baseline import build_deterministic_baseline
+        from tableau_migrate.semantic.models import (
+            NormalizedDatasource,
+            NormalizedField,
+        )
+        ds = NormalizedDatasource(
+            id="ds-1",
+            name="orders",
+            label="Orders",
+            fields=[
+                NormalizedField(
+                    id="f-1",
+                    name="profit_ratio",
+                    label="Profit Ratio",
+                    datatype="real",
+                    role="dimension",
+                    formula="SUM([Profit]) / SUM([Sales])",
+                ),
+            ],
+        )
+        result = build_deterministic_baseline(ds)
+        view = result["views"][0]
+        field = next(
+            f for f in view["fields"]
+            if f["name"] == "profit_ratio"
+        )
+        assert field["lookml_type"] == "measure"
+
+
 class TestInferMeasureType:
     """Task 1.1: measure_type inference from datatype."""
 

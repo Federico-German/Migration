@@ -589,15 +589,24 @@ def _build_field_dict(
 
     # Override dimension → measure when SQL contains aggregate functions
     # AND the result type is numeric. String-returning fields (e.g.
-    # CASE WHEN SUM(...) THEN 'Yes') stay as dimensions because
-    # LookML measure does not support type: string.
+    # CASE WHEN SUM(...) THEN 'Yes') cannot be promoted to measure
+    # (LookML measure does not support type: string) and cannot be
+    # kept as a dimension (aggregate SQL is invalid in dimension blocks).
+    # Mark them unsupported so the generator emits a # TODO comment
+    # instead of producing invalid LookML that triggers a retry loop.
     _is_numeric_dt = (datatype or "string").lower() in (
         "real", "integer", "number"
     )
-    if lookml_type == "dimension" and _has_aggregate_function(sql) and _is_numeric_dt:
-        lookml_type = "measure"
-        mapping = dict(mapping, lookml_type="measure",
-                       measure_type="number")
+    if lookml_type == "dimension" and _has_aggregate_function(sql):
+        if _is_numeric_dt:
+            lookml_type = "measure"
+            mapping = dict(mapping, lookml_type="measure",
+                           measure_type="number")
+        else:
+            lookml_type = "unsupported"
+            needs_review = True
+            mapping = dict(mapping, lookml_type="unsupported",
+                           needs_human_review=True)
 
     # Determine migration risk
     if lookml_type == "unsupported":
@@ -614,6 +623,11 @@ def _build_field_dict(
 
     # Measure type
     measure_type = mapping.get("measure_type")
+
+    # count measures do not use sql: in LookML; clear it to avoid
+    # the LLM misinterpreting a column reference as type: sum.
+    if measure_type == "count":
+        sql = None
 
     return {
         "name": norm_name,

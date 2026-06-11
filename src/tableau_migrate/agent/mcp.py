@@ -191,6 +191,12 @@ def _merge_semantic_model(existing: dict, incoming: dict) -> dict:
                 for k, v in enriched.items():
                     if v is not None or k not in merged_f:
                         merged_f[k] = v
+                # Restore baseline-authoritative fields for unsupported
+                # fields — the LLM must never reclassify these.
+                if bf.get("lookml_type") == "unsupported":
+                    merged_f["lookml_type"] = "unsupported"
+                    merged_f["needs_human_review"] = True
+                    merged_f["migration_risk"] = "high"
                 merged_fields.append(merged_f)
                 seen_names.add(merged_f["name"])
             elif bname not in seen_names:

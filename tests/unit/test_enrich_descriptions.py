@@ -249,6 +249,75 @@ class TestEnrichDescriptionsBatching:
         assert "Salesforce Pipeline DS" in str(captured_inputs[0])
 
 
+class TestEnrichDescriptionsTrulyParallel:
+    """Parallel batching — batch() must be called ONCE with all chunk messages.
+
+    The implementation must collect all per-chunk messages and dispatch them
+    in a single structured_llm.batch(all_messages) call so that
+    max_concurrency actually parallelises across chunks.
+
+    These tests are RED against the old serial-loop implementation and GREEN
+    only after the single-batch-call refactor.
+    """
+
+    def test_batch_called_once_for_multiple_chunks(self):
+        """batch() must be invoked exactly once regardless of chunk count."""
+        from tableau_migrate.agent.descriptions import _enrich_descriptions
+
+        fields = [
+            _make_field_dict(name=f"field_{i}", description=None)
+            for i in range(10)
+        ]
+
+        def fake_batch(inputs, config=None):
+            return [
+                _make_description_batch([(f"field_{i}", f"desc {i}")])
+                for i in range(len(inputs))
+            ]
+
+        mock_structured = MagicMock()
+        mock_structured.batch.side_effect = fake_batch
+        mock_llm = MagicMock()
+        mock_llm.with_structured_output.return_value = mock_structured
+
+        _enrich_descriptions(mock_llm, fields, "DS", batch_size=3)
+
+        assert mock_structured.batch.call_count == 1, (
+            f"batch() should be called once with all chunks, "
+            f"but was called {mock_structured.batch.call_count} times"
+        )
+
+    def test_single_batch_call_receives_all_chunk_messages(self):
+        """The single batch() call must receive one message-list per chunk."""
+        from tableau_migrate.agent.descriptions import _enrich_descriptions
+
+        fields = [
+            _make_field_dict(name=f"field_{i}", description=None)
+            for i in range(9)
+        ]
+
+        captured_inputs = []
+
+        def fake_batch(inputs, config=None):
+            captured_inputs.extend(inputs)
+            return [
+                _make_description_batch([(f"field_{i}", f"desc {i}")])
+                for i in range(len(inputs))
+            ]
+
+        mock_structured = MagicMock()
+        mock_structured.batch.side_effect = fake_batch
+        mock_llm = MagicMock()
+        mock_llm.with_structured_output.return_value = mock_structured
+
+        _enrich_descriptions(mock_llm, fields, "DS", batch_size=3)
+
+        assert len(captured_inputs) == 3, (
+            f"Expected 3 chunk messages in the single batch() call "
+            f"(9 fields / batch_size=3), got {len(captured_inputs)}"
+        )
+
+
 class TestEnrichDescriptionsErrorHandling:
     """4.1–4.2 — graceful degradation on batch failures."""
 
@@ -260,16 +329,14 @@ class TestEnrichDescriptionsErrorHandling:
             _make_field_dict(name="field_c", description=None),
         ]
 
-        call_count = [0]
-
-        def failing_then_ok(inputs, config=None):
-            call_count[0] += 1
-            if call_count[0] == 1:
-                raise RuntimeError("LLM batch error")
-            return [_make_description_batch([("field_c", "Field C desc")])]
+        bad_result = MagicMock()
+        bad_result.descriptions = property(lambda self: (_ for _ in ()).throw(
+            RuntimeError("malformed result")
+        ))
+        good_result = _make_description_batch([("field_c", "Field C desc")])
 
         mock_structured = MagicMock()
-        mock_structured.batch.side_effect = failing_then_ok
+        mock_structured.batch.return_value = [bad_result, good_result]
         mock_llm = MagicMock()
         mock_llm.with_structured_output.return_value = mock_structured
 
@@ -287,21 +354,16 @@ class TestEnrichDescriptionsErrorHandling:
             _make_field_dict(name="bad_field_batch", description=None),
         ]
 
-        batch_results = [
-            _make_description_batch([("good_field", "The good field")]),
-            RuntimeError("second batch failed"),
-        ]
-
-        call_count = [0]
-
-        def mixed_batch(inputs, config=None):
-            call_count[0] += 1
-            if call_count[0] == 1:
-                return [batch_results[0]]
-            raise batch_results[1]
+        good_result = _make_description_batch(
+            [("good_field", "The good field")]
+        )
+        bad_result = MagicMock()
+        bad_result.descriptions = property(lambda self: (_ for _ in ()).throw(
+            RuntimeError("malformed result")
+        ))
 
         mock_structured = MagicMock()
-        mock_structured.batch.side_effect = mixed_batch
+        mock_structured.batch.return_value = [good_result, bad_result]
         mock_llm = MagicMock()
         mock_llm.with_structured_output.return_value = mock_structured
 

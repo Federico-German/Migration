@@ -32,6 +32,12 @@ _AGG_RATIO_RE = re.compile(
     re.IGNORECASE,
 )
 
+# SUM(x) / NULLIF(SUM(y), 0) — Tableau formula already has NULLIF protection
+_AGG_RATIO_NULLIF_RE = re.compile(
+    r"^SUM\(\s*(\[[^\]]+\])\s*\)\s*/\s*NULLIF\(\s*SUM\(\s*(\[[^\]]+\])\s*\)\s*,\s*0\s*\)\s*$",
+    re.IGNORECASE,
+)
+
 # Simple row-level arithmetic:  [Field1] op [Field2]  (single operation)
 _ROW_ARITH_RE = re.compile(
     r"^\s*(\[[^\]]+\])\s*([+\-*/])\s*(\[[^\]]+\])\s*$"
@@ -419,6 +425,18 @@ def translate_formula(
             status="supported",
             sql_candidate=sql,
             reason="ROUND translated to SQL ROUND.",
+        )
+
+    # --- Aggregate ratio: SUM(x) / NULLIF(SUM(y), 0) — already NULLIF-wrapped ---
+    m = _AGG_RATIO_NULLIF_RE.match(stripped)
+    if m:
+        num = _field_name_to_sql(m.group(1))
+        den = _field_name_to_sql(m.group(2))
+        sql = f"SUM({num}) / NULLIF(SUM({den}), 0)"
+        return TranslationResult(
+            status="supported",
+            sql_candidate=sql,
+            reason="Aggregate ratio translated with NULLIF denominator protection.",
         )
 
     # --- Aggregate ratio: SUM(x) / SUM(y) ---

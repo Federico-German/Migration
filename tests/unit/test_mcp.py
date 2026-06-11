@@ -8,6 +8,137 @@ from tableau_migrate.agent.mcp import (
 )
 
 
+def _make_view_with_field(field_overrides: dict) -> dict:
+    """Return a minimal view dict with one field, merged with overrides."""
+    base_field = {
+        "name": "is_profitable",
+        "original_name": "Is Profitable",
+        "lookml_type": "unsupported",
+        "datatype": "string",
+        "sql": "CASE WHEN SUM(profit) > 0 THEN 'Yes' ELSE 'No' END",
+        "label": "Is Profitable",
+        "description": None,
+        "migration_risk": "high",
+        "confidence": 0.6,
+        "reasoning": "Aggregate in non-numeric dimension.",
+        "needs_human_review": True,
+        "formula": 'IF SUM([Profit]) > 0 THEN "Yes" ELSE "No" END',
+        "primary_key": False,
+        "hidden": False,
+        "value_format_name": None,
+        "timeframes": None,
+        "measure_type": None,
+        "is_parameter": False,
+        "param_type": None,
+        "param_default": None,
+        "param_allowed_values": None,
+    }
+    return {
+        "name": "sales_analytics",
+        "source_datasource": "sales_analytics",
+        "sql_table_name": "sales_analytics",
+        "fields": [{**base_field, **field_overrides}],
+        "hierarchies": [],
+    }
+
+
+def _wrap_view(view: dict) -> dict:
+    return {"views": [view], "relationships": [], "warnings": []}
+
+
+class TestMergePreservesUnsupportedFields:
+    """_merge_semantic_model must never downgrade baseline-unsupported fields."""
+
+    @pytest.mark.unit
+    def test_llm_cannot_change_unsupported_to_dimension(self):
+        """LLM reclassification from unsupported → dimension must be ignored."""
+        from tableau_migrate.agent.mcp import _merge_semantic_model
+
+        base = _wrap_view(_make_view_with_field({}))
+        llm_override = _wrap_view(_make_view_with_field({
+            "lookml_type": "dimension",
+            "needs_human_review": False,
+            "confidence": 0.95,
+        }))
+        merged = _merge_semantic_model(base, llm_override)
+        field = merged["views"][0]["fields"][0]
+        assert field["lookml_type"] == "unsupported"
+
+    @pytest.mark.unit
+    def test_llm_cannot_clear_needs_human_review_for_unsupported(self):
+        """LLM must not clear needs_human_review on baseline-unsupported field."""
+        from tableau_migrate.agent.mcp import _merge_semantic_model
+
+        base = _wrap_view(_make_view_with_field({}))
+        llm_override = _wrap_view(_make_view_with_field({
+            "lookml_type": "dimension",
+            "needs_human_review": False,
+        }))
+        merged = _merge_semantic_model(base, llm_override)
+        field = merged["views"][0]["fields"][0]
+        assert field["needs_human_review"] is True
+
+    @pytest.mark.unit
+    def test_llm_cannot_lower_migration_risk_for_unsupported(self):
+        """migration_risk must remain high for baseline-unsupported fields."""
+        from tableau_migrate.agent.mcp import _merge_semantic_model
+
+        base = _wrap_view(_make_view_with_field({}))
+        llm_override = _wrap_view(_make_view_with_field({
+            "lookml_type": "dimension",
+            "needs_human_review": False,
+            "migration_risk": "low",
+        }))
+        merged = _merge_semantic_model(base, llm_override)
+        field = merged["views"][0]["fields"][0]
+        assert field["migration_risk"] == "high"
+
+    @pytest.mark.unit
+    def test_llm_enrichment_still_applied_for_non_unsupported_fields(self):
+        """Non-unsupported fields still get LLM description/label overlaid."""
+        from tableau_migrate.agent.mcp import _merge_semantic_model
+
+        base_field = {
+            "name": "profit",
+            "original_name": "Profit",
+            "lookml_type": "measure",
+            "datatype": "real",
+            "sql": "${TABLE}.profit",
+            "label": "Profit",
+            "description": None,
+            "migration_risk": "low",
+            "confidence": 0.9,
+            "reasoning": "numeric measure",
+            "needs_human_review": False,
+            "formula": None,
+            "primary_key": False,
+            "hidden": False,
+            "value_format_name": None,
+            "timeframes": None,
+            "measure_type": "sum",
+            "is_parameter": False,
+            "param_type": None,
+            "param_default": None,
+            "param_allowed_values": None,
+        }
+        base_view = {
+            "name": "sales_analytics",
+            "source_datasource": "sales_analytics",
+            "sql_table_name": "sales_analytics",
+            "fields": [base_field],
+            "hierarchies": [],
+        }
+        base = _wrap_view(base_view)
+        llm_view = dict(base_view)
+        llm_view["fields"] = [
+            {**base_field, "description": "Total profit for the order."}
+        ]
+        incoming = _wrap_view(llm_view)
+        merged = _merge_semantic_model(base, incoming)
+        field = merged["views"][0]["fields"][0]
+        assert field["description"] == "Total profit for the order."
+
+
 class TestNormalizeRelationship:
     def test_join_field_list_coerced_to_string(self):
         result = _normalize_relationship(

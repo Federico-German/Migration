@@ -266,7 +266,71 @@ def test_elseif_output_never_contains_elseif_keyword(formula):
     assert "ELSEIF" not in result.sql_candidate.upper()
 
 
+# ---------------------------------------------------------------------------
+# Issue 2 RED: SUM(x) / NULLIF(SUM(y), 0) must be recognised as supported
+# ---------------------------------------------------------------------------
+
 @pytest.mark.unit
+def test_sum_ratio_with_nullif_denominator_is_supported():
+    """Tableau formulas already containing NULLIF must translate to supported."""
+    from tableau_migrate.calculations.translator import translate_formula
+
+    formula = "SUM([Orders Value]) / NULLIF(SUM([Orders Count]), 0)"
+    result = translate_formula(formula)
+    assert result.status == "supported", (
+        f"Expected supported, got {result.status!r}: {result.reason}"
+    )
+    assert result.sql_candidate is not None
+
+
+@pytest.mark.unit
+def test_sum_ratio_with_nullif_produces_table_column_references():
+    """Translated SQL must use column names, not LookML ${field} references."""
+    from tableau_migrate.calculations.translator import translate_formula
+
+    formula = "SUM([Orders Value]) / NULLIF(SUM([Orders Count]), 0)"
+    result = translate_formula(formula)
+    assert result.sql_candidate is not None
+    assert "${" not in result.sql_candidate, (
+        "SQL candidate must not contain LookML ${} substitutions"
+    )
+    assert "orders_value" in result.sql_candidate
+    assert "orders_count" in result.sql_candidate
+
+
+@pytest.mark.unit
+def test_sum_ratio_with_nullif_preserves_nullif_protection():
+    """Translated SQL must retain NULLIF zero-division protection."""
+    from tableau_migrate.calculations.translator import translate_formula
+
+    formula = "SUM([Orders Value]) / NULLIF(SUM([Orders Count]), 0)"
+    result = translate_formula(formula)
+    assert result.sql_candidate is not None
+    assert "NULLIF" in result.sql_candidate
+
+
+@pytest.mark.unit
+def test_sum_ratio_with_nullif_whitespace_variants():
+    """NULLIF variant with irregular whitespace must still be recognised."""
+    from tableau_migrate.calculations.translator import translate_formula
+
+    formula = "SUM( [Profit] ) / NULLIF( SUM( [Sales] ) , 0 )"
+    result = translate_formula(formula)
+    assert result.status == "supported"
+    assert result.sql_candidate is not None
+
+
+@pytest.mark.unit
+def test_sum_ratio_bare_still_works():
+    """Existing SUM(x)/SUM(y) (no NULLIF) must still produce supported output."""
+    from tableau_migrate.calculations.translator import translate_formula
+
+    result = translate_formula("SUM([Profit]) / SUM([Sales])")
+    assert result.status == "supported"
+    assert result.sql_candidate is not None
+    assert "NULLIF" in result.sql_candidate
+
+
 def test_simple_if_then_else_regression():
     """Simple IF/THEN/ELSE (no ELSEIF) still works after adding the new handler."""
     from tableau_migrate.calculations.translator import translate_formula

@@ -291,3 +291,51 @@ def test_final_state_accumulates_all_node_outputs(tmp_path):
 
     assert result.get("raw_inventory") == {"ds": "orders"}
     assert result.get("generated_artifacts") == {"a.lkml": "view: a {}"}
+
+
+# ---------------------------------------------------------------------------
+# 1.11  append-only keys accumulate across nodes (not overwritten)
+# ---------------------------------------------------------------------------
+
+@pytest.mark.unit
+def test_reasoning_log_accumulates_across_phases(tmp_path):
+    """1.11 reasoning_log from analyze and generate must both survive.
+
+    Reproduces the bug where pipeline.py used dict.update() which
+    overwrites list keys instead of appending (ignoring LangGraph
+    reducer semantics).
+    """
+    analyze_record = {
+        "phase": "analyze",
+        "decision": "semantic analysis for DS",
+    }
+    generate_record = {
+        "phase": "generate",
+        "decision": "LookML gen for view X",
+    }
+    chunks = [
+        {"analyze": {"reasoning_log": [analyze_record]}},
+        {"generate": {"reasoning_log": [generate_record]}},
+    ]
+    stub_graph = _make_stub_graph(chunks)
+
+    with patch(
+        "tableau_migrate.pipeline.build_graph",
+        return_value=stub_graph,
+    ), patch("tableau_migrate.pipeline.write_run_artifacts"):
+        from tableau_migrate.pipeline import run_pipeline
+        result = run_pipeline(
+            input_path=tmp_path, output_dir=tmp_path,
+        )
+
+    log = result.get("reasoning_log", [])
+    phases = [r["phase"] for r in log]
+    assert "analyze" in phases, (
+        f"analyze record missing from reasoning_log: {phases}"
+    )
+    assert "generate" in phases, (
+        f"generate record missing from reasoning_log: {phases}"
+    )
+    assert len(log) == 2, (
+        f"Expected 2 reasoning_log entries, got {len(log)}: {log}"
+    )

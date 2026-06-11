@@ -232,6 +232,9 @@ view: parameters {
 - The output path is provided in the user message — use it exactly.
 - If a field has lookml_type="unsupported" or needs_human_review=true,
   include it as a comment: `# TODO: <field_name> needs manual review`
+- NEVER emit a dimension: block whose sql: contains aggregate functions
+  (SUM, COUNT, AVG, MIN, MAX). These are invalid LookML and will fail
+  validation. Use a `# TODO` comment instead.
 - Never include database credentials or server names in generated LookML.
 """
 

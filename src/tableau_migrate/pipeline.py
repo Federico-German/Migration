@@ -25,11 +25,38 @@ from tableau_migrate.reporting.writers import (
 
 EVENTS_FILE = "events.jsonl"
 
+# Keys in MigrationState that use append-only reducers.
+# These must be extended, not overwritten, when merging
+# streamed node outputs into the accumulated final_state.
+_APPEND_KEYS = frozenset({
+    "reasoning_log",
+    "decision_log",
+    "unsupported_features",
+    "messages",
+})
+
 
 def _write_event(events_path: Path, event: dict[str, Any]) -> None:
     """Append one event as a JSON line to events.jsonl."""
     with events_path.open("a", encoding="utf-8") as fh:
         fh.write(json.dumps(event, default=str) + "\n")
+
+
+def _merge_node_output(
+    state: dict[str, Any],
+    node_output: dict[str, Any],
+) -> None:
+    """Merge a single node's output into accumulated state.
+
+    Keys listed in ``_APPEND_KEYS`` are extended (append-only
+    semantics matching the LangGraph reducers defined in
+    ``MigrationState``). All other keys are overwritten.
+    """
+    for key, value in node_output.items():
+        if key in _APPEND_KEYS and isinstance(value, list):
+            state.setdefault(key, []).extend(value)
+        else:
+            state[key] = value
 
 
 def _sum_tokens(reasoning_log: list[dict[str, Any]]) -> int:
@@ -232,7 +259,7 @@ def run_pipeline(
         for chunk in graph.stream(final_state):
             for node_name, node_output in chunk.items():
                 if isinstance(node_output, dict):
-                    final_state.update(node_output)
+                    _merge_node_output(final_state, node_output)
                 _write_event(
                     events_path,
                     {"type": "node", "node": node_name, "data": node_output},

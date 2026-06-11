@@ -59,40 +59,44 @@ def _enrich_descriptions(
 
     structured_llm = llm.with_structured_output(DescriptionBatch)
 
-    descriptions: dict[str, str] = {}
-    any_success = False
-
-    for chunk_idx, chunk in enumerate(chunks):
-        logger.debug(
-            "ds='%s' batch %d/%d (%d fields) — calling LLM",
-            ds_name, chunk_idx + 1, n_batches, len(chunk))
-        messages = [
+    all_messages = [
+        [
             SystemMessage(content=system_prompt),
             HumanMessage(content=_build_user_message(chunk, ds_name)),
         ]
-        try:
-            results = structured_llm.batch(
-                [messages],
-                config={"max_concurrency": max_concurrency},
-            )
-            logger.debug(
-                "ds='%s' batch %d/%d — LLM responded",
-                ds_name, chunk_idx + 1, n_batches)
-            for batch_result in results:
-                try:
-                    for fd in batch_result.descriptions:
-                        descriptions[fd.name] = fd.description
-                    any_success = True
-                except Exception as exc:
-                    logger.error(
-                        "Error processing batch result: %s", exc
-                    )
-        except Exception as exc:
-            logger.error(
-                "Description enrichment batch failed for datasource %r: %s",
-                ds_name,
-                exc,
-            )
+        for chunk in chunks
+    ]
+
+    logger.debug(
+        "ds='%s' dispatching %d chunk(s) in one batch() call",
+        ds_name, n_batches)
+
+    descriptions: dict[str, str] = {}
+    any_success = False
+
+    try:
+        results = structured_llm.batch(
+            all_messages,
+            config={"max_concurrency": max_concurrency},
+        )
+        logger.debug("ds='%s' batch() responded (%d results)",
+                     ds_name, len(results))
+        for chunk_idx, batch_result in enumerate(results):
+            try:
+                for fd in batch_result.descriptions:
+                    descriptions[fd.name] = fd.description
+                any_success = True
+            except Exception as exc:
+                logger.error(
+                    "Error processing chunk %d result for datasource %r: %s",
+                    chunk_idx, ds_name, exc,
+                )
+    except Exception as exc:
+        logger.error(
+            "Description enrichment batch failed for datasource %r: %s",
+            ds_name,
+            exc,
+        )
 
     if not any_success and not descriptions:
         return {}
