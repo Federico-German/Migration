@@ -1,6 +1,13 @@
 "use client";
 import { useCallback, useEffect, useRef, useState } from "react";
 
+export interface ReviewSummary {
+  total_fields: number;
+  auto_translated: number;
+  needs_review: number;
+  review_fields: { field: string; confidence: number | null; lookml_type: string | null; formula: string }[];
+}
+
 export interface PhaseEvent {
   phase: string;
   status: string;
@@ -8,6 +15,7 @@ export interface PhaseEvent {
   decisions?: DecisionItem[];
   message?: string;
   type?: string;
+  review_summary?: ReviewSummary;
 }
 
 export interface DecisionItem {
@@ -28,6 +36,7 @@ export interface StreamState {
   connected: boolean;
   done: boolean;
   error: string | null;
+  reviewSummary: ReviewSummary | null;
 }
 
 const PHASES = ["ingest", "analyze", "decide", "generate", "validate"];
@@ -46,6 +55,7 @@ export function useMigrationStream(runId: string): StreamState {
   const [connected, setConnected] = useState(false);
   const [done, setDone] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [reviewSummary, setReviewSummary] = useState<ReviewSummary | null>(null);
 
   const retriesRef = useRef(0);
   const wsRef = useRef<WebSocket | null>(null);
@@ -101,6 +111,9 @@ export function useMigrationStream(runId: string): StreamState {
         }
 
         if (event.final) {
+          if (event.review_summary) {
+            setReviewSummary(event.review_summary);
+          }
           doneRef.current = true;
           setDone(true);
           ws.close();
@@ -135,5 +148,5 @@ export function useMigrationStream(runId: string): StreamState {
     };
   }, [connect]);
 
-  return { phases, logs, pendingDecisions, connected, done, error };
+  return { phases, logs, pendingDecisions, connected, done, error, reviewSummary };
 }

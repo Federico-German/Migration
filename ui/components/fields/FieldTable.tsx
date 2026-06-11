@@ -1,5 +1,6 @@
 "use client";
 import React, { useState } from "react";
+import Link from "next/link";
 import { Badge } from "@/components/ui/badge";
 import { FieldEditor } from "./FieldEditor";
 import { confidenceColor } from "@/lib/graphTransform";
@@ -24,9 +25,10 @@ interface FieldTableProps {
   fields: FieldRow[];
   runId: string;
   onFieldUpdated: (name: string, newType: string) => void;
+  overriddenFields?: Set<string>;
 }
 
-export function FieldTable({ fields, runId, onFieldUpdated }: FieldTableProps) {
+export function FieldTable({ fields, runId, onFieldUpdated, overriddenFields }: FieldTableProps) {
   const [sortKey, setSortKey] = useState<SortKey>("name");
   const [sortAsc, setSortAsc] = useState(true);
   const [typeFilter, setTypeFilter] = useState("all");
@@ -95,7 +97,7 @@ export function FieldTable({ fields, runId, onFieldUpdated }: FieldTableProps) {
               <SortHeader k="datatype" label="Datatype" />
               <SortHeader k="confidence" label="Confidence" />
               <SortHeader k="migration_risk" label="Risk" />
-              <SortHeader k="needs_human_review" label="Review" />
+              <th className="px-3 py-2 text-left text-xs font-medium min-w-[120px]">Review</th>
             </tr>
           </thead>
           <tbody>
@@ -122,10 +124,24 @@ export function FieldTable({ fields, runId, onFieldUpdated }: FieldTableProps) {
                     )}
                   </td>
                   <td className="px-3 py-2">{f.migration_risk}</td>
-                  <td className="px-3 py-2">
-                    {f.needs_human_review && (
-                      <Badge variant="destructive">Review</Badge>
-                    )}
+                  <td className="px-3 py-2 min-w-[120px]">
+                    <div className="flex flex-col gap-1">
+                      {f.needs_human_review && (
+                        <Link
+                          href={`/migrate/${runId}/review`}
+                          onClick={(e) => e.stopPropagation()}
+                        >
+                          <Badge variant="destructive" className="cursor-pointer hover:opacity-80">
+                            Review
+                          </Badge>
+                        </Link>
+                      )}
+                      {overriddenFields && (overriddenFields.has(f.name) || [...overriddenFields].some((k) => k.endsWith(`.${f.name}`))) && (
+                        <Badge variant="outline" className="border-blue-400 text-blue-600 bg-blue-50 whitespace-nowrap">
+                          ✎ Edited
+                        </Badge>
+                      )}
+                    </div>
                   </td>
                 </tr>
                 {expandedRow === f.name && idx !== undefined && (

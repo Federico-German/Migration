@@ -14,6 +14,7 @@ from typing import Any, Optional
 
 from tableau_migrate.agent.graph import build_graph
 from tableau_migrate.agent.logging import RunLogger
+from tableau_migrate.review.summary import build_review_summary
 from tableau_migrate.decisions.engine import (
     MigrationDecisionLogEntry,
     UnsupportedFeatureEntry,
@@ -268,7 +269,9 @@ def run_pipeline(
                     {"event": "node", "node": node_name}
                 )
 
-        _write_event(events_path, {"type": "done"})
+        review_summary = build_review_summary(output_dir)
+        _write_event(events_path, {"type": "done",
+                     "review_summary": review_summary})
         write_run_artifacts(build_result(final_state, output_dir))
 
         (output_dir / ".running").unlink(missing_ok=True)

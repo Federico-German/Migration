@@ -14,7 +14,7 @@ interface PageProps {
 
 export default function MonitorPage({ params }: PageProps) {
   const { id } = use(params);
-  const { phases, logs, pendingDecisions, connected, done, error } =
+  const { phases, logs, pendingDecisions, connected, done, error, reviewSummary } =
     useMigrationStream(id);
   const [resolvedFields, setResolvedFields] = useState<Set<string>>(
     new Set()
@@ -74,17 +74,33 @@ export default function MonitorPage({ params }: PageProps) {
         )}
 
         {done && (
-          <div className="flex items-center justify-between rounded border border-green-300 bg-green-50 px-4 py-3">
-            <div className="flex items-center gap-2 text-green-700 text-sm">
-              <CheckCircle2 className="h-5 w-5" />
-              Migration complete!
+          <div className="rounded border border-green-300 bg-green-50 px-4 py-3 space-y-2">
+            <div className="flex items-center justify-between">
+              <div className="flex items-center gap-2 text-green-700 text-sm">
+                <CheckCircle2 className="h-5 w-5" />
+                Migration complete!
+              </div>
+              <Link
+                href={`/explore/${id}`}
+                className="text-sm font-medium text-green-700 underline"
+              >
+                View Results →
+              </Link>
             </div>
-            <Link
-              href={`/explore/${id}`}
-              className="text-sm font-medium text-green-700 underline"
-            >
-              View Results →
-            </Link>
+            {reviewSummary && reviewSummary.needs_review > 0 && (
+              <div className="flex items-center justify-between border-t border-green-200 pt-2">
+                <p className="text-xs text-green-700">
+                  {reviewSummary.auto_translated}/{reviewSummary.total_fields} fields auto-translated —{" "}
+                  <span className="font-medium">{reviewSummary.needs_review} need review</span>
+                </p>
+                <Link
+                  href={`/migrate/${id}/review`}
+                  className="text-xs font-medium text-green-700 underline"
+                >
+                  Review Fields →
+                </Link>
+              </div>
+            )}
           </div>
         )}
 

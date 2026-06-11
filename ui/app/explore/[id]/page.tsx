@@ -12,7 +12,7 @@ import {
 } from "@/components/explorer/ReasoningInspector";
 import { MigrationDiff } from "@/components/diff/MigrationDiff";
 import { api } from "@/lib/api";
-import { Expand } from "lucide-react";
+import { Expand, ClipboardEdit } from "lucide-react";
 
 interface PageProps {
   params: Promise<{ id: string }>;
@@ -36,6 +36,15 @@ export default function ExplorerPage({ params }: PageProps) {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [workbookName, setWorkbookName] = useState<string | null>(null);
+  const [reviewCount, setReviewCount] = useState<number>(0);
+  const [overriddenFields, setOverriddenFields] = useState<Set<string>>(new Set());
+
+  useEffect(() => {
+    api.getReviewSummary(id).then((s) => setReviewCount(s.needs_review)).catch(() => { });
+    api.getOverrides(id).then((entries) => {
+      setOverriddenFields(new Set(entries.map((e) => e.field)));
+    }).catch(() => { });
+  }, [id]);
 
   useEffect(() => {
     api.listMigrations().then((runs) => {
@@ -97,6 +106,15 @@ export default function ExplorerPage({ params }: PageProps) {
             <p className="text-xs text-muted-foreground font-mono truncate">{id}</p>
           )}
         </div>
+        {reviewCount > 0 && (
+          <Link
+            href={`/migrate/${id}/review`}
+            className="flex items-center gap-1.5 rounded border border-amber-300 bg-amber-50 px-3 py-1.5 text-xs font-medium text-amber-700 hover:bg-amber-100 transition-colors"
+          >
+            <ClipboardEdit className="h-3.5 w-3.5" />
+            Review {reviewCount} field{reviewCount !== 1 ? "s" : ""}
+          </Link>
+        )}
       </header>
 
       <main className="max-w-6xl mx-auto px-6 py-6">
@@ -137,6 +155,7 @@ export default function ExplorerPage({ params }: PageProps) {
                 fields={allFields}
                 runId={id}
                 onFieldUpdated={handleFieldUpdated}
+                overriddenFields={overriddenFields}
               />
             </TabsContent>
 

@@ -6,6 +6,7 @@ from tableau_migrate.api.routes import (
     fields,
     ws,
     decisions,
+    review,
 )
 
 from dotenv import load_dotenv
@@ -48,5 +49,6 @@ def create_app(output_root: str, server_config: dict | None = None) -> FastAPI:
     app.include_router(fields.router, prefix="/api")
     app.include_router(ws.router)
     app.include_router(decisions.router, prefix="/api")
+    app.include_router(review.router, prefix="/api")
 
     return app

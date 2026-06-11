@@ -18,6 +18,36 @@ export interface DecisionPayload {
   reason?: string;
 }
 
+export interface ReviewField {
+  field: string;
+  confidence: number | null;
+  lookml_type: string | null;
+  formula: string;
+  migration_risk?: string | null;
+  reasoning?: string | null;
+}
+
+export interface ReviewSummary {
+  total_fields: number;
+  auto_translated: number;
+  needs_review: number;
+  review_fields: ReviewField[];
+}
+
+export interface FieldContext {
+  name: string;
+  original_name: string;
+  view_name: string;
+  formula: string;
+  sql: string;
+  confidence: number | null;
+  lookml_type: string | null;
+  migration_risk: string | null;
+  reasoning: string | null;
+  needs_human_review: boolean;
+  current_lookml: string;
+}
+
 export interface StartMigrationResponse {
   id: string;
   status: string;
@@ -90,4 +120,27 @@ export const api = {
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(payload),
     }),
+
+  getOverrides: (id: string): Promise<{ field: string; lookml: string; accepted_at: string }[]> =>
+    apiFetch(`/api/migrations/${id}/overrides`),
+
+  getReviewSummary: (id: string): Promise<ReviewSummary> =>
+    apiFetch(`/api/migrations/${id}/review-summary`),
+
+  getFieldContext: (id: string, fieldName: string): Promise<FieldContext> =>
+    apiFetch(`/api/migrations/${id}/fields/${fieldName}/context`),
+
+  acceptField: (
+    id: string,
+    fieldName: string,
+    lookml: string
+  ): Promise<unknown> =>
+    apiFetch(`/api/migrations/${id}/fields/${fieldName}/accept`, {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ lookml }),
+    }),
+
+  applyOverrides: (id: string): Promise<{ patched_files: string[] }> =>
+    apiFetch(`/api/migrations/${id}/apply-overrides`, { method: "POST" }),
 };

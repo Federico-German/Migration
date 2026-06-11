@@ -68,3 +68,13 @@ The monitor SHALL establish a WebSocket connection on mount and handle disconnec
 - **GIVEN** an active WebSocket connection
 - **WHEN** a `{ phase: "validate", status: "complete", final: true }` event is received
 - **THEN** the monitor shows a "Migration complete" banner with a link to `/explore/{id}`
+
+#### Scenario: Migration completes with flagged fields
+- **GIVEN** an active WebSocket connection
+- **WHEN** a `{ phase: "validate", status: "complete", final: true, review_summary: { needs_review: 6, ... } }` event is received
+- **THEN** the monitor shows a completion banner with a review summary (e.g., "6 fields need review") and an "Enter Review Mode" link to `/migrate/{id}/review` alongside the existing "View Results" link
+
+#### Scenario: Migration completes with no flagged fields
+- **GIVEN** an active WebSocket connection
+- **WHEN** a `{ phase: "validate", status: "complete", final: true, review_summary: { needs_review: 0 } }` event is received
+- **THEN** the monitor shows the existing "Migration complete" banner with a "View Results" link and no review mode entry point
