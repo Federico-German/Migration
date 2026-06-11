@@ -285,8 +285,8 @@ def test_migration_report_counts_dashboard_artifacts(tmp_path):
         field_mappings=[],
         lkml_artifacts={
             "views/sales.view.lkml": "view: sales {}",
-            "lookml/dashboards/sales_overview.dashboard.lkml": "- dashboard: sales_overview\n",
-            "lookml/dashboards/ops_metrics.dashboard.lkml": "- dashboard: ops_metrics\n",
+            "dashboards/sales_overview.dashboard.lkml": "- dashboard: sales_overview\n",
+            "dashboards/ops_metrics.dashboard.lkml": "- dashboard: ops_metrics\n",
         },
     )
     write_run_artifacts(run_result)

@@ -1236,7 +1236,7 @@ def run_generate_phase(state: dict[str, Any]) -> dict[str, Any]:
             baseline_dir = Path(output_dir) / "_working" / \
                 "dashboards_baseline"
             baseline_dir.mkdir(parents=True, exist_ok=True)
-            dashboards_dir = Path(output_dir) / "lookml" / "dashboards"
+            dashboards_dir = Path(output_dir) / "dashboards"
             dashboards_dir.mkdir(parents=True, exist_ok=True)
 
             dashboard_system_prompt = get_system_prompt("generate_dashboard")

@@ -235,7 +235,7 @@ def test_no_baselines_when_no_normalized_model():
 
 
 # ---------------------------------------------------------------------------
-# 3.1  Enriched dashboard in generated_artifacts and written to lookml/dashboards/
+# 3.1  Enriched dashboard in generated_artifacts and written to dashboards/
 # ---------------------------------------------------------------------------
 
 @pytest.mark.unit
@@ -245,7 +245,7 @@ def test_enriched_dashboard_in_generated_artifacts():
 
     with tempfile.TemporaryDirectory() as tmpdir:
         enriched_path = os.path.join(
-            tmpdir, "lookml", "dashboards", "sales_overview.dashboard.lkml")
+            tmpdir, "dashboards", "sales_overview.dashboard.lkml")
         enriched_content = "- dashboard: sales_overview\n  title: \"Sales Overview\"\n  layout: newspaper\n\n  elements:\n"
 
         mock_llm = _mock_llm([
@@ -269,12 +269,12 @@ def test_enriched_dashboard_in_generated_artifacts():
 
 @pytest.mark.unit
 def test_enriched_dashboard_file_written_to_disk():
-    """3.1 Enriched dashboard written to lookml/dashboards/."""
+    """3.1 Enriched dashboard written to dashboards/."""
     from tableau_migrate.agent.phases import run_generate_phase
 
     with tempfile.TemporaryDirectory() as tmpdir:
         enriched_path = os.path.join(
-            tmpdir, "lookml", "dashboards", "sales_overview.dashboard.lkml")
+            tmpdir, "dashboards", "sales_overview.dashboard.lkml")
         enriched_content = "- dashboard: sales_overview\n  title: \"Sales Overview Enriched\"\n"
 
         mock_llm = _mock_llm([
@@ -365,7 +365,7 @@ def test_validate_phase_validates_dashboard_artifacts():
             "config": {},
             "generated_artifacts": {
                 os.path.join(tmpdir, "views", "sales.view.lkml"): "view: sales { sql_table_name: sales ;; }",
-                os.path.join(tmpdir, "lookml", "dashboards", "sales_overview.dashboard.lkml"):
+                os.path.join(tmpdir, "dashboards", "sales_overview.dashboard.lkml"):
                     "- dashboard: sales_overview\n  title: \"Sales Overview\"\n  layout: newspaper\n\n  elements:\n",
             },
             "refinement_count": 0,
@@ -395,7 +395,7 @@ def test_dashboard_enrichment_skipped_on_retry_when_artifacts_exist():
     from tableau_migrate.agent.phases import run_generate_phase
 
     with tempfile.TemporaryDirectory() as tmpdir:
-        dashboards_dir = Path(tmpdir) / "lookml" / "dashboards"
+        dashboards_dir = Path(tmpdir) / "dashboards"
         dashboards_dir.mkdir(parents=True, exist_ok=True)
         existing_path = str(dashboards_dir / "sales_overview.dashboard.lkml")
         existing_content = "- dashboard: sales_overview\n  title: \"Sales (existing)\"\n"
@@ -436,7 +436,7 @@ def test_dashboard_enrichment_runs_normally_on_first_pass():
 
     with tempfile.TemporaryDirectory() as tmpdir:
         enriched_path = os.path.join(
-            tmpdir, "lookml", "dashboards", "sales_overview.dashboard.lkml")
+            tmpdir, "dashboards", "sales_overview.dashboard.lkml")
         enriched_content = "- dashboard: sales_overview\n  title: \"Sales Enriched\"\n"
 
         mock_llm = _mock_llm([
@@ -467,8 +467,8 @@ def test_build_result_includes_dashboard_in_lkml_artifacts():
 
     with tempfile.TemporaryDirectory() as tmpdir:
         output_dir = Path(tmpdir)
-        dashboard_abs = str(output_dir / "lookml" /
-                            "dashboards" / "sales_overview.dashboard.lkml")
+        dashboard_abs = str(output_dir / "dashboards" /
+                            "sales_overview.dashboard.lkml")
         view_abs = str(output_dir / "views" / "sales.view.lkml")
 
         final_state = {
