@@ -75,6 +75,23 @@ class TestSearchLookmlDocs:
                    "fanout", "fan-out", "join", "one_to_many", "relationship"])
 
 
+class TestSearchLookmlDocsDashboards:
+    """Tests for dashboard-specific knowledge in search_lookml_docs."""
+
+    def test_query_matches_dashboard_listen_block(self):
+        result = search_lookml_docs("dashboard filter listen")
+        assert "listen" in result.lower()
+
+    def test_query_matches_dashboard_visualization_types(self):
+        result = search_lookml_docs(
+            "looker_bar looker_pie looker_line dashboard")
+        assert "looker_bar" in result or "looker_column" in result
+
+    def test_query_matches_dashboard_layout(self):
+        result = search_lookml_docs("dashboard layout newspaper")
+        assert "newspaper" in result.lower() or "layout" in result.lower()
+
+
 class TestToolInterfaceBackendAgnostic:
     """Verify both tools have stable, backend-agnostic interfaces."""
 

@@ -1,0 +1,2144 @@
+# LookML Complete Reference for LLM Grounding
+# Source: Google Cloud Looker Documentation
+# Coverage: Full LookML syntax, logic, dashboards, Liquid, derived tables, and advanced features
+
+---
+
+## TABLE OF CONTENTS
+
+1. What Is LookML
+2. LookML Terms and Concepts
+3. Project Structure and File Types
+4. Project Manifest (manifest.lkml)
+5. Model Parameters
+6. Explore Parameters
+7. Join Parameters
+8. View Parameters
+9. Field Parameters — Dimensions
+10. Field Parameters — Measures
+11. Field Parameters — Filters and Parameters
+12. Dimension Types Reference
+13. Measure Types Reference
+14. SQL in LookML — Substitution Operators
+15. Liquid Templating in LookML
+16. Templated Filters and Parameters
+17. Derived Tables
+18. Aggregate Awareness
+19. Refinements and Extends
+20. Datagroups and Caching
+21. Access Control
+22. LookML Dashboard Syntax
+23. LookML Filter Expression Syntax
+24. Common LookML Patterns
+25. LookML Syntax Rules
+26. Best Practices
+27. Official Reference Links
+
+---
+
+## 1. WHAT IS LOOKML
+
+LookML (Looker Modeling Language) is a declarative language for describing dimensions, measures, and relationships in a database. It sits between the database and the Looker UI, allowing data modelers to:
+
+- Define reusable data models that business users query without writing SQL
+- Enforce consistent metric definitions across the organization
+- Apply row-level and field-level security
+- Optimize query performance with caching, aggregate awareness, and PDTs
+
+LookML files are stored in a Git repository (a "LookML project"). Looker compiles LookML into SQL at query time.
+
+Key characteristics:
+- Declarative: describe WHAT, not HOW
+- DRY (Don't Repeat Yourself): refinements, extends, and includes promote reuse
+- Version-controlled: all changes tracked in Git
+- Compiled to SQL: Looker generates SQL from LookML at query time
+
+---
+
+## 2. LOOKML TERMS AND CONCEPTS
+
+**Project**: A collection of LookML files in a Git repository. One project = one Git repo.
+
+**Model**: Defines database connections and which Explores are available. One `.model.lkml` file per model.
+
+**Explore**: The entry point for querying. An Explore joins one or more Views together. Appears as a menu item in the Looker UI.
+
+**View**: Maps to a database table or a derived table. Contains field definitions (dimensions and measures).
+
+**Dimension**: A field representing a row attribute (non-aggregated). Maps to a column or expression.
+
+**Measure**: A field representing an aggregation (COUNT, SUM, AVG, etc.).
+
+**Filter Field**: A field that adds a WHERE clause without appearing in SELECT or GROUP BY.
+
+**Parameter**: A UI control that accepts user input to drive Liquid logic in other fields.
+
+**Join**: Declares how two Views relate within an Explore. Defines SQL join conditions and cardinality.
+
+**Derived Table**: A View whose source is a SQL query or native LookML query rather than a physical table.
+
+**PDT (Persistent Derived Table)**: A derived table that Looker materializes and stores in the database as a scratch table, with automatic rebuild triggers.
+
+**Datagroup**: A named cache policy defining when cached results expire and when PDTs rebuild.
+
+**Refinement**: A way to modify an existing LookML object without editing the original file, using `+` prefix syntax.
+
+**Extension**: Inheriting from an abstract base View or Explore using `extends`.
+
+**Access Grant**: A named permission that can be required to access specific fields or Explores.
+
+**Access Filter**: A row-level security filter applied to an Explore based on user attributes.
+
+**User Attribute**: A Looker admin-defined per-user value (e.g., allowed department) used in access filters and Liquid.
+
+**Liquid**: A templating language (based on Shopify Liquid) used within LookML for dynamic SQL and labels.
+
+**Aggregate Awareness**: Looker's ability to route queries to pre-aggregated summary tables instead of base tables.
+
+**Symmetric Aggregates**: Looker's technique for computing accurate aggregates across fan-out joins.
+
+---
+
+## 3. PROJECT STRUCTURE AND FILE TYPES
+
+```
+my_project/
+├── manifest.lkml              # Project-level configuration
+├── models/
+│   └── my_model.model.lkml    # Defines connection, includes, explores
+├── views/
+│   ├── orders.view.lkml       # View definitions
+│   └── users.view.lkml
+├── dashboards/
+│   └── sales_overview.dashboard.lookml  # LookML dashboard
+└── explores/
+    └── (explores can also live in model files)
+```
+
+File extensions:
+- `.model.lkml` — model file
+- `.view.lkml` — view file
+- `.explore.lkml` — standalone explore file (optional)
+- `.dashboard.lookml` — LookML dashboard
+- `manifest.lkml` — project manifest (no extension variation)
+
+---
+
+## 4. PROJECT MANIFEST (manifest.lkml)
+
+The manifest file defines project-level settings and imports.
+
+```lookml
+project_name: "my_project"
+
+# Import another LookML project (remote dependency)
+local_dependency: {
+  project: "shared_views"
+}
+
+remote_dependency: ga_360_block {
+  url: "https://github.com/llooker/google_ga360"
+  ref: "master"
+}
+
+# Define constants usable across the project
+constant: connection_name {
+  value: "production_db"
+  export: override_optional
+}
+
+# Application (for LookML extension framework)
+application: my_app {
+  label: "My Extension"
+  url: "https://example.com/bundle.js"
+  entitlements: {
+    core_api_methods: ["all_looks", "run_look"]
+  }
+}
+```
+
+Key manifest parameters:
+- `project_name` — must match the project name in Looker admin
+- `local_dependency` — imports views/models from another local project
+- `remote_dependency` — imports from a remote Git repo
+- `constant` — project-level string constants, accessible as `@{constant_name}`
+- `application` — registers a Looker extension application
+
+---
+
+## 5. MODEL PARAMETERS
+
+A model file defines the database connection and which Explores users can access.
+
+```lookml
+# my_model.model.lkml
+
+connection: "my_database"
+
+# Include all view files in the views/ directory
+include: "/views/*.view.lkml"
+include: "/dashboards/*.dashboard.lookml"
+
+# Include a specific file
+include: "/shared/shared_views.view.lkml"
+
+# Define a datagroup for caching
+datagroup: daily_refresh {
+  sql_trigger: SELECT MAX(updated_at) FROM etl_log ;;
+  max_cache_age: "24 hours"
+}
+
+# Define an explore
+explore: orders {
+  label: "Orders"
+  description: "Order-level data with customer and product details"
+  group_label: "Sales"
+
+  # Join a view
+  join: users {
+    type: left_outer
+    sql_on: ${orders.user_id} = ${users.id} ;;
+    relationship: many_to_one
+  }
+
+  join: order_items {
+    type: left_outer
+    sql_on: ${order_items.order_id} = ${orders.id} ;;
+    relationship: one_to_many
+  }
+
+  # Apply caching policy
+  persist_with: daily_refresh
+
+  # Access control
+  access_filter: {
+    field: users.region
+    user_attribute: allowed_region
+  }
+}
+```
+
+Model-level parameters:
+
+| Parameter | Description |
+|-----------|-------------|
+| `connection` | Database connection name (required) |
+| `include` | Glob or path patterns for files to include |
+| `datagroup` | Define a named cache/PDT rebuild policy |
+| `explore` | Define an Explore (can also be in separate file) |
+| `fiscal_month_offset` | Shifts fiscal year calculations |
+| `week_start_day` | Sets first day of week (monday, tuesday, etc.) |
+| `case_sensitive` | Whether string filters are case sensitive |
+
+---
+
+## 6. EXPLORE PARAMETERS
+
+Explores define the entry point for queries and how Views join together.
+
+```lookml
+explore: orders {
+  # Display
+  label: "Orders Analysis"
+  description: "Explore order data"
+  group_label: "Commerce"
+  hidden: no                        # Set yes to hide from UI
+
+  # Source
+  view_name: orders                 # Defaults to explore name
+  from: orders                      # Use a different view as base
+  view_label: "Order Facts"         # Override the view's label in this explore
+
+  # Joins
+  join: users { ... }
+
+  # Caching
+  persist_with: daily_refresh       # Use a named datagroup
+  persist_for: "4 hours"            # Simple time-based cache
+
+  # Field visibility
+  fields: [ALL_FIELDS*, -orders.internal_cost]  # Exclude specific fields
+
+  # Aggregation
+  aggregate_table: orders_by_day {  # See Aggregate Awareness section
+    query: { ... }
+    materialization: { ... }
+  }
+
+  # Security
+  access_filter: {
+    field: users.department
+    user_attribute: department
+  }
+  required_access_grants: [internal_data]
+
+  # Extension / Refinement
+  extends: [base_orders_explore]
+  extension: required              # Makes this an abstract base (not visible in UI)
+
+  # Symmetric aggregates (default: yes)
+  symmetric_aggregates: yes
+
+  # Always join (join even when no fields from this view are selected)
+  always_join: [user_facts]
+
+  # SQL conditions
+  sql_always_where: ${orders.is_test} = false ;;
+  sql_always_having: ${orders.total_revenue} > 0 ;;
+  sql_table_name: schema.orders ;;  # Override base table
+}
+```
+
+Key explore parameters:
+
+| Parameter | Description |
+|-----------|-------------|
+| `label` | Display name in Looker UI |
+| `hidden` | Hide from Explore menu (yes/no) |
+| `view_name` | The view to use as the base of the explore |
+| `from` | Alias: use this view as base but rename it |
+| `fields` | Whitelist/blacklist fields (`ALL_FIELDS*`, `-view.field`) |
+| `persist_with` | Named datagroup for caching |
+| `persist_for` | Time-based caching string |
+| `access_filter` | Row-level security filter |
+| `required_access_grants` | Hides explore from users without grant |
+| `sql_always_where` | SQL WHERE clause always applied |
+| `sql_always_having` | SQL HAVING clause always applied |
+| `always_join` | Views always joined regardless of fields selected |
+| `symmetric_aggregates` | Enables accurate aggregation across joins |
+| `extends` | Inherit from another explore |
+| `extension` | Set `required` to make abstract (not queryable) |
+| `aggregate_table` | Define pre-aggregated rollup tables |
+| `tags` | String tags for metadata/search |
+
+---
+
+## 7. JOIN PARAMETERS
+
+Joins connect views together within an explore.
+
+```lookml
+join: users {
+  # Join type
+  type: left_outer          # left_outer (default), full_outer, inner, cross
+
+  # Join condition
+  sql_on: ${orders.user_id} = ${users.id} ;;
+
+  # Cardinality (REQUIRED — affects aggregate calculations)
+  relationship: many_to_one # many_to_one, one_to_many, one_to_one, many_to_many
+
+  # Display
+  view_label: "Customer"
+  fields: [users.name, users.email, users.city]  # Only expose these fields
+
+  # Source
+  from: users               # Join a differently-named view
+  sql_table_name: schema.users ;;  # Override the table source
+
+  # Foreign key shorthand (alternative to sql_on)
+  foreign_key: user_id      # Shorthand: joins on ${view.user_id} = ${users.pk}
+}
+```
+
+Join type effects:
+- `left_outer` — all rows from left, matching rows from right (most common)
+- `inner` — only matching rows from both sides
+- `full_outer` — all rows from both sides
+- `cross` — Cartesian product (use rarely)
+
+Relationship values and their meaning:
+- `many_to_one` — many rows in the joining view match one row in the joined view (e.g., orders to users)
+- `one_to_many` — one row in base joins to many in joined (e.g., users to orders; avoid when possible — causes fan-out)
+- `one_to_one` — one-to-one relationship
+- `many_to_many` — requires symmetric aggregates; Looker uses DISTINCT counts
+
+**IMPORTANT**: Getting relationship wrong causes incorrect aggregate values. Always define it accurately.
+
+---
+
+## 8. VIEW PARAMETERS
+
+A view maps to a database table or derived table and contains field definitions.
+
+```lookml
+view: orders {
+  # Source
+  sql_table_name: schema.orders ;;        # Map to a physical table
+  # OR
+  derived_table: { ... }                  # Define inline SQL or native query
+
+  # Display
+  label: "Order Facts"
+
+  # Extension
+  extends: [base_orders_view]
+  extension: required                     # Abstract view, cannot be queried directly
+
+  # Fields
+  dimension: id { ... }
+  dimension: status { ... }
+  measure: count { ... }
+
+  # Drill fields default for all measures in this view
+  drill_fields: [id, status, created_date]
+
+  # Sets (reusable field lists)
+  set: order_details {
+    fields: [id, status, created_date, total_amount]
+  }
+}
+```
+
+View-level parameters:
+
+| Parameter | Description |
+|-----------|-------------|
+| `sql_table_name` | Physical table or schema-qualified name |
+| `derived_table` | Inline SQL or native LookML query |
+| `label` | Display name override |
+| `extends` | Inherit fields from another view |
+| `extension` | Set `required` to make abstract |
+| `drill_fields` | Default drill fields for measures in this view |
+| `set` | Named list of fields for reuse |
+| `required_access_grants` | Hide view from users without grant |
+| `suggestions` | Enable/disable autocomplete suggestions |
+
+---
+
+## 9. FIELD PARAMETERS — DIMENSIONS
+
+Dimensions are non-aggregated fields representing row attributes.
+
+```lookml
+dimension: id {
+  type: number
+  primary_key: yes
+  sql: ${TABLE}.id ;;
+  hidden: yes
+}
+
+dimension: status {
+  type: string
+  sql: ${TABLE}.status ;;
+  label: "Order Status"
+  description: "Current fulfillment status of the order"
+
+  # Possible values hint for UI filters
+  suggestions: ["complete", "pending", "cancelled", "processing"]
+
+  # Drill-through fields
+  drill_fields: [orders.id, orders.created_date, users.name]
+
+  # Value formatting
+  case: {
+    when: {
+      sql: ${TABLE}.status = 'complete' ;;
+      label: "Complete"
+    }
+    when: {
+      sql: ${TABLE}.status = 'pending' ;;
+      label: "Pending"
+    }
+    else: "Other"
+  }
+}
+
+dimension: created_date {
+  type: time
+  timeframes: [raw, date, week, month, quarter, year, time, hour_of_day, day_of_week]
+  sql: ${TABLE}.created_at ;;
+  convert_tz: yes               # Convert to user's timezone
+  datatype: timestamp           # timestamp (default), date, datetime, epoch, yyyymmdd
+}
+
+dimension: amount {
+  type: number
+  sql: ${TABLE}.amount ;;
+  value_format: "$#,##0.00"     # Excel-style format string
+  value_format_name: usd        # Named format (usd, eur, percent, etc.)
+}
+
+dimension: full_name {
+  type: string
+  sql: CONCAT(${TABLE}.first_name, ' ', ${TABLE}.last_name) ;;
+}
+
+dimension: is_large_order {
+  type: yesno
+  sql: ${amount} > 1000 ;;      # Reference another dimension
+}
+
+dimension: tier {
+  type: tier
+  tiers: [0, 10, 50, 100, 500]
+  style: integer                # integer, relational, classic
+  sql: ${amount} ;;
+}
+
+dimension: photo_url {
+  type: string
+  sql: ${TABLE}.photo_url ;;
+  html: <img src="{{ value }}" width="100" /> ;;  # Render as HTML
+  tags: ["image"]
+}
+
+# Dimension with links
+dimension: order_id {
+  type: number
+  sql: ${TABLE}.id ;;
+  link: {
+    label: "View Order in CRM"
+    url: "https://crm.example.com/orders/{{ value }}"
+    icon_url: "https://crm.example.com/favicon.ico"
+  }
+}
+```
+
+Common dimension parameters:
+
+| Parameter | Description |
+|-----------|-------------|
+| `type` | Field type (see Dimension Types section) |
+| `sql` | SQL expression for this field |
+| `label` | Display name |
+| `description` | Tooltip in UI |
+| `hidden` | Hide from field picker (yes/no) |
+| `primary_key` | Mark as primary key for symmetric aggregates |
+| `tags` | String tags for metadata |
+| `value_format` | Excel-style number format |
+| `value_format_name` | Named format (usd, percent, decimal_0, etc.) |
+| `html` | Custom HTML rendering via Liquid |
+| `link` | Add URL links to field values |
+| `drill_fields` | Fields shown on click |
+| `case` | SQL CASE WHEN logic with labeled buckets |
+| `convert_tz` | Convert timestamps to viewer timezone |
+| `timeframes` | For `type: time` — which time granularities to show |
+| `datatype` | Raw data type for time fields |
+| `tiers` | Bucket boundaries for `type: tier` |
+| `suggestions` | Hardcoded filter autocomplete values |
+| `suggest_explore` / `suggest_dimension` | Dynamic filter suggestions from another field |
+| `required_access_grants` | Field-level access control |
+| `group_label` | Groups field in picker under a sub-header |
+| `group_item_label` | Label when field is inside a group |
+| `alias` | Alternative names for backwards compatibility |
+| `can_filter` | Allow/disallow this field in filter bar |
+| `map_layer_name` | For `type: location` — map layer reference |
+
+---
+
+## 10. FIELD PARAMETERS — MEASURES
+
+Measures are aggregated fields.
+
+```lookml
+measure: count {
+  type: count
+  drill_fields: [id, status, created_date, users.name]
+}
+
+measure: count_distinct_users {
+  type: count_distinct
+  sql: ${user_id} ;;
+}
+
+measure: total_revenue {
+  type: sum
+  sql: ${amount} ;;
+  value_format_name: usd
+  filters: [status: "complete"]   # Conditional aggregation
+}
+
+measure: average_order_value {
+  type: average
+  sql: ${amount} ;;
+  value_format_name: usd
+}
+
+measure: running_total {
+  type: running_total
+  sql: ${total_revenue} ;;
+  direction: "column"             # column or row
+}
+
+measure: percent_of_total {
+  type: percent_of_total
+  sql: ${total_revenue} ;;
+  direction: "column"
+}
+
+measure: revenue_last_30 {
+  type: sum
+  sql: ${amount} ;;
+  filters: [
+    created_date: "30 days ago for 30 days"
+  ]
+}
+
+# Custom measure with complex SQL
+measure: median_order_size {
+  type: median
+  sql: ${amount} ;;
+}
+
+measure: revenue_per_user {
+  type: number
+  sql: ${total_revenue} / NULLIF(${count_distinct_users}, 0) ;;
+  value_format_name: usd
+}
+```
+
+Measure-specific parameters:
+
+| Parameter | Description |
+|-----------|-------------|
+| `type` | Aggregation type (see Measure Types section) |
+| `sql` | SQL expression to aggregate |
+| `filters` | Conditional filters on the measure |
+| `drill_fields` | Fields shown when drilling into this measure |
+| `direction` | For `running_total` and `percent_of_total` |
+| `approximate` | Use approximate distinct count (HyperLogLog) |
+| `approximate_threshold` | Threshold for switching to approximate |
+| `list_field` | For `type: list` — the dimension to list |
+| `percentile` | For `type: percentile` — 0-100 |
+
+---
+
+## 11. FIELD PARAMETERS — FILTERS AND PARAMETERS
+
+### Filter Fields
+
+A filter field adds a WHERE clause condition that users can set, but the field doesn't appear in SELECT or GROUP BY. Used for parameterizing queries.
+
+```lookml
+filter: date_filter {
+  type: date
+  label: "Date Range Filter"
+  description: "Filter orders by date range"
+  default_value: "last 30 days"
+  suggest_explore: orders
+  suggest_dimension: orders.created_date
+}
+
+filter: status_filter {
+  type: string
+  label: "Status Filter"
+  suggestions: ["complete", "pending", "cancelled"]
+}
+```
+
+Filter parameters are referenced in SQL via Liquid:
+```lookml
+dimension: filtered_revenue {
+  type: number
+  sql: CASE WHEN {% condition date_filter %} ${created_date} {% endcondition %}
+            THEN ${amount} ELSE 0 END ;;
+}
+```
+
+### Parameter Fields
+
+A parameter field creates a UI control that users can set, and its value is used in Liquid expressions inside other fields' SQL.
+
+```lookml
+parameter: currency_selector {
+  type: unquoted           # string, number, unquoted, date, yesno
+  label: "Currency"
+  default_value: "USD"
+  allowed_values: {
+    label: "US Dollar"
+    value: "USD"
+  }
+  allowed_values: {
+    label: "Euro"
+    value: "EUR"
+  }
+  allowed_values: {
+    label: "British Pound"
+    value: "GBP"
+  }
+}
+
+dimension: revenue_in_currency {
+  type: number
+  sql:
+    CASE
+      WHEN {% parameter currency_selector %} = 'USD' THEN ${amount}
+      WHEN {% parameter currency_selector %} = 'EUR' THEN ${amount} * 0.92
+      WHEN {% parameter currency_selector %} = 'GBP' THEN ${amount} * 0.79
+    END ;;
+  label_from_parameter: currency_selector
+}
+
+parameter: metric_picker {
+  type: unquoted
+  allowed_values: {
+    label: "Total Revenue"
+    value: "revenue"
+  }
+  allowed_values: {
+    label: "Order Count"
+    value: "count"
+  }
+}
+
+measure: dynamic_metric {
+  type: number
+  sql:
+    {% if metric_picker._parameter_value == 'revenue' %}
+      SUM(${amount})
+    {% elsif metric_picker._parameter_value == 'count' %}
+      COUNT(*)
+    {% endif %} ;;
+  label_from_parameter: metric_picker
+}
+```
+
+Parameter types:
+- `string` — quoted string value
+- `unquoted` — unquoted value (safe for injecting into SQL identifiers)
+- `number` — numeric value
+- `date` — date value
+- `yesno` — boolean toggle
+
+---
+
+## 12. DIMENSION TYPES REFERENCE
+
+| Type | Description | Notes |
+|------|-------------|-------|
+| `string` | Text | Default type |
+| `number` | Numeric (int or float) | |
+| `yesno` | Boolean — renders Yes/No | SQL must be boolean-ish |
+| `date` | Date only | No timezone conversion |
+| `time` | Timestamp with timeframes | Use `timeframes` to specify granularities |
+| `zipcode` | US zip code | Enables map visualization |
+| `location` | Latitude/longitude pair | Requires `sql_latitude` and `sql_longitude` |
+| `tier` | Numeric buckets | Requires `tiers` list |
+| `duration` | Time duration between two dates | Requires `sql_start` and `sql_end` |
+| `distance` | Distance between two locations | Requires `start_location_field` and `end_location_field` |
+| `bin` | Numeric range bins | Older alias for tier |
+
+**Time dimension timeframes:**
+`raw`, `time`, `date`, `week`, `month`, `quarter`, `year`, `hour`, `minute`, `second`, `millisecond`, `microsecond`, `hour_of_day`, `day_of_week`, `day_of_week_index`, `day_of_month`, `day_of_year`, `week_of_year`, `month_name`, `month_num`, `quarter_of_year`, `year_month`, `year_quarter`, `year_week`, `fiscal_month_num`, `fiscal_quarter`, `fiscal_quarter_of_year`, `fiscal_year`
+
+**Location dimension example:**
+```lookml
+dimension: location {
+  type: location
+  sql_latitude: ${TABLE}.latitude ;;
+  sql_longitude: ${TABLE}.longitude ;;
+}
+```
+
+**Duration dimension example:**
+```lookml
+dimension: days_to_ship {
+  type: duration
+  sql_start: ${TABLE}.order_date ;;
+  sql_end: ${TABLE}.ship_date ;;
+  intervals: [day, week, month]
+}
+```
+
+---
+
+## 13. MEASURE TYPES REFERENCE
+
+| Type | Description | SQL Equivalent |
+|------|-------------|----------------|
+| `count` | Row count | COUNT(*) |
+| `count_distinct` | Distinct count of sql expression | COUNT(DISTINCT sql) |
+| `sum` | Sum of sql | SUM(sql) |
+| `sum_distinct` | Sum of distinct values | Uses symmetric aggregate |
+| `average` | Average of sql | AVG(sql) |
+| `average_distinct` | Average using distinct key | Uses symmetric aggregate |
+| `max` | Maximum value | MAX(sql) |
+| `min` | Minimum value | MIN(sql) |
+| `median` | 50th percentile | Varies by dialect |
+| `median_distinct` | Median with distinct key | |
+| `percentile` | Nth percentile | Requires `percentile` parameter |
+| `percentile_distinct` | Nth percentile with distinct key | |
+| `number` | Custom SQL (non-aggregating expression on aggregates) | e.g., SUM(x)/COUNT(*) |
+| `string` | Aggregation returning string | e.g., STRING_AGG |
+| `date` | Aggregation returning date | |
+| `list` | Comma-separated list of dimension values | Uses `list_field` |
+| `running_total` | Cumulative total | Computed post-query |
+| `percent_of_total` | % of column/row total | Computed post-query |
+| `int` | Integer number measure | |
+| `yesno` | Boolean measure | |
+
+---
+
+## 14. SQL IN LOOKML — SUBSTITUTION OPERATORS
+
+LookML provides special substitution syntax for referencing fields and tables in SQL expressions.
+
+### ${TABLE}
+Refers to the current view's table or derived table alias.
+```lookml
+sql: ${TABLE}.column_name ;;
+```
+
+### ${field_name}
+Refers to the SQL expression of a dimension in the same view.
+```lookml
+# In the same view
+dimension: full_name {
+  sql: CONCAT(${first_name}, ' ', ${last_name}) ;;
+}
+```
+
+### ${view_name.field_name}
+Refers to a field in a different view (must be joined in the same explore).
+```lookml
+measure: revenue_per_user {
+  sql: ${orders.total_revenue} / NULLIF(${users.count}, 0) ;;
+}
+```
+
+### @{constant_name}
+Refers to a project-level constant defined in manifest.lkml.
+```lookml
+sql_table_name: @{schema_name}.orders ;;
+```
+
+### ${view_name.SQL_TABLE_NAME}
+Refers to the SQL table name of another view (useful in derived tables).
+```lookml
+derived_table: {
+  sql: SELECT * FROM ${users.SQL_TABLE_NAME} WHERE active = true ;;
+}
+```
+
+### Double-semicolons ;;
+All `sql` parameter values end with `;;` (double semicolon). This is required.
+```lookml
+sql: ${TABLE}.amount ;;    # Correct
+sql: ${TABLE}.amount       # WRONG — missing ;;
+```
+
+### SQL Dialect Awareness
+LookML compiles to the target database SQL dialect. Use standard SQL where possible. Dialect-specific functions (e.g., `DATE_TRUNC` in BigQuery vs `TRUNC` in Oracle) work but reduce portability.
+
+---
+
+## 15. LIQUID TEMPLATING IN LOOKML
+
+Looker uses a subset of the Shopify Liquid templating language in several LookML parameters. Liquid allows dynamic SQL, labels, and HTML based on user context.
+
+### Where Liquid Is Used
+- `sql` — dynamic SQL expressions
+- `html` — custom HTML rendering
+- `label` — dynamic labels
+- `link` — dynamic URLs
+- `sql_table_name` — dynamic table routing
+
+### Liquid Variable Reference
+
+**`{{ value }}`** — The raw value of the field (in `html` and `link` parameters).
+```lookml
+html: <b>{{ value }}</b> ;;
+link: {
+  url: "https://example.com/orders/{{ value }}"
+}
+```
+
+**`{{ rendered_value }}`** — The formatted/rendered value of the field.
+```lookml
+html: {{ rendered_value }} ({{ value }}) ;;
+```
+
+**`{{ _field_name._value }}`** — Value of another field in the same row (in `html`).
+```lookml
+html: <a href="/orders/{{ orders.id._value }}">{{ rendered_value }}</a> ;;
+```
+
+**`{{ _user_attributes['attribute_name'] }}`** — Looker user attribute value.
+```lookml
+sql:
+  CASE WHEN ${TABLE}.region = '{{ _user_attributes["region"] }}'
+       THEN ${TABLE}.amount
+       ELSE 0 END ;;
+```
+
+**`{{ _filters['view.field'] }}`** — The current filter value applied to a field.
+```lookml
+sql:
+  SELECT *
+  FROM orders
+  WHERE created_at >= {{ _filters['orders.created_date'] | date: "%Y-%m-%d" }} ;;
+```
+
+**`{% parameter parameter_name %}`** — Inserts the raw value of a parameter field.
+```lookml
+sql: ${TABLE}.{% parameter dimension_selector %} ;;
+```
+
+**`{% condition filter_name %} ... {% endcondition %}`** — Renders a filter field as a SQL condition.
+```lookml
+sql:
+  CASE WHEN {% condition orders.date_filter %} ${created_date} {% endcondition %}
+       THEN ${amount}
+       ELSE 0 END ;;
+```
+
+**`_parameter_value`** — The string value of a parameter field (with quotes if type: string).
+```lookml
+{% if metric._parameter_value == "'revenue'" %}
+```
+
+### Liquid Control Structures
+
+```lookml
+# If/elsif/else
+sql:
+  {% if orders.status._value == 'complete' %}
+    ${amount}
+  {% elsif orders.status._value == 'refunded' %}
+    -${amount}
+  {% else %}
+    0
+  {% endif %} ;;
+
+# Unless
+sql:
+  {% unless user._is_null %}
+    ${user_id}
+  {% endunless %} ;;
+```
+
+### Liquid Filters (string transformations)
+
+```lookml
+# Date formatting
+{{ value | date: "%Y-%m-%d" }}
+
+# String operations
+{{ value | upcase }}
+{{ value | downcase }}
+{{ value | strip }}
+{{ value | truncate: 50 }}
+{{ value | replace: 'old', 'new' }}
+{{ value | prepend: 'prefix_' }}
+{{ value | append: '_suffix' }}
+
+# URL encoding
+{{ value | encode_uri }}
+{{ value | encode_uri_component }}
+```
+
+### Looker-Specific Liquid Variables
+
+| Variable | Description |
+|----------|-------------|
+| `_explore._name` | Current explore name |
+| `_view._name` | Current view name |
+| `_field._name` | Current field name |
+| `_user_attributes['attr']` | User attribute value |
+| `_filters['view.field']` | Current filter value |
+| `_localization` | Current locale |
+| `_model._name` | Current model name |
+
+---
+
+## 16. TEMPLATED FILTERS AND PARAMETERS
+
+### Templated Filters
+
+Templated filters let users apply arbitrary filter conditions to fields used in SQL expressions.
+
+```lookml
+filter: order_date_filter {
+  type: date
+  label: "Order Date"
+}
+
+measure: orders_in_period {
+  type: count
+  filters: [order_date_filter: "this year"]  # Default filter value
+}
+
+dimension: in_date_range {
+  type: yesno
+  sql: {% condition order_date_filter %} ${created_date} {% endcondition %} ;;
+}
+```
+
+The `{% condition %} ... {% endcondition %}` block evaluates to a SQL boolean based on whatever filter the user applied in the UI (e.g., "last 7 days", "> 2024-01-01", etc.).
+
+### Parameters for Dynamic Dimensions
+
+```lookml
+parameter: date_granularity {
+  type: unquoted
+  allowed_values: {
+    label: "Day"
+    value: "DATE"
+  }
+  allowed_values: {
+    label: "Week"
+    value: "WEEK"
+  }
+  allowed_values: {
+    label: "Month"
+    value: "MONTH"
+  }
+  default_value: "DATE"
+}
+
+dimension: dynamic_date {
+  type: string
+  sql: DATE_TRUNC(${TABLE}.created_at, {% parameter date_granularity %}) ;;
+  label_from_parameter: date_granularity
+}
+```
+
+`label_from_parameter` makes the field's UI label change dynamically based on the parameter selection.
+
+---
+
+## 17. DERIVED TABLES
+
+A derived table is a view whose source is a query rather than a physical table.
+
+### SQL Derived Table
+
+```lookml
+view: user_order_facts {
+  derived_table: {
+    sql:
+      SELECT
+        user_id,
+        COUNT(*) AS lifetime_orders,
+        SUM(amount) AS lifetime_revenue,
+        MIN(created_at) AS first_order_date,
+        MAX(created_at) AS most_recent_order_date
+      FROM orders
+      WHERE status = 'complete'
+      GROUP BY user_id
+    ;;
+  }
+
+  dimension: user_id {
+    type: number
+    hidden: yes
+    primary_key: yes
+    sql: ${TABLE}.user_id ;;
+  }
+
+  measure: total_lifetime_revenue {
+    type: sum
+    sql: ${TABLE}.lifetime_revenue ;;
+  }
+}
+```
+
+### Referencing Other Views in Derived Tables
+
+```lookml
+derived_table: {
+  sql:
+    SELECT *
+    FROM ${orders.SQL_TABLE_NAME} o
+    JOIN ${users.SQL_TABLE_NAME} u ON o.user_id = u.id
+  ;;
+}
+```
+
+### Persistent Derived Tables (PDTs)
+
+PDTs are materialized in a scratch schema in the database and rebuilt on a schedule or trigger.
+
+```lookml
+view: user_order_facts {
+  derived_table: {
+    sql: SELECT ... ;;
+
+    # Option 1: Trigger-based rebuild
+    persist_with: daily_refresh         # Use a named datagroup
+
+    # Option 2: Time-based rebuild
+    persist_for: "24 hours"
+
+    # Option 3: SQL trigger (check if source data changed)
+    sql_trigger_value: SELECT MAX(updated_at) FROM orders ;;
+
+    # Indexes for query performance
+    indexes: ["user_id"]
+    distribution_style: all             # Redshift-specific
+    distribution: "user_id"             # Redshift-specific
+    sortkeys: ["user_id"]               # Redshift-specific
+    cluster_keys: ["user_id"]           # BigQuery-specific
+    partition_keys: ["created_date"]    # BigQuery-specific
+  }
+}
+```
+
+### Incremental PDTs
+
+Incremental PDTs append new data to an existing materialized table rather than rebuilding from scratch.
+
+```lookml
+view: daily_events_incremental {
+  derived_table: {
+    increment_key: "event_date"
+    increment_offset: 3                 # Rebuild last 3 periods as buffer
+
+    sql:
+      SELECT
+        DATE(created_at) AS event_date,
+        event_type,
+        COUNT(*) AS event_count
+      FROM events
+      WHERE
+        DATE(created_at) >= DATE_ADD(DATE('{% incrementcondition %}'), INTERVAL -3 DAY)
+      GROUP BY 1, 2
+    ;;
+
+    persist_with: daily_refresh
+  }
+}
+```
+
+The `{% incrementcondition %}` Liquid tag injects the watermark date — Looker only processes rows after this date.
+
+### Native Derived Tables (NDTs)
+
+NDTs define the query using LookML instead of raw SQL, making them portable across database dialects.
+
+```lookml
+view: user_order_summary {
+  derived_table: {
+    explore_source: orders {
+      column: user_id { field: orders.user_id }
+      column: order_count { field: orders.count }
+      column: total_revenue { field: orders.total_revenue }
+      filters: [orders.status: "complete"]
+      bind_all_filters: yes             # Propagate explore filters to NDT
+    }
+  }
+
+  dimension: user_id {
+    type: number
+    primary_key: yes
+    sql: ${TABLE}.user_id ;;
+  }
+  # ... other dimensions based on the NDT columns
+}
+```
+
+NDT parameters:
+- `explore_source` — the explore to query
+- `column` — defines a column, optionally aliased (`column: alias { field: view.field }`)
+- `filters` — static filters
+- `derived_column` — compute a new column from existing ones
+- `bind_all_filters` — pass through all filters from the parent query
+- `bind_filters` — pass through specific filters
+
+---
+
+## 18. AGGREGATE AWARENESS
+
+Aggregate awareness allows Looker to automatically route queries to pre-aggregated summary tables (aggregate tables) instead of the base fact table, dramatically improving query performance.
+
+### Defining an Aggregate Table
+
+Aggregate tables are defined inside an `explore` block:
+
+```lookml
+explore: orders {
+  join: users { ... }
+
+  aggregate_table: orders_daily_rollup {
+    query: {
+      dimensions: [orders.created_date, users.region]
+      measures: [orders.count, orders.total_revenue]
+      filters: [orders.status: "complete"]
+    }
+    materialization: {
+      persist_with: daily_refresh
+    }
+  }
+}
+```
+
+### How Aggregate Awareness Works
+
+When a user runs a query, Looker checks if any aggregate tables satisfy the query:
+1. The aggregate table must contain all the dimensions and measures requested
+2. The aggregate table's filters must be a subset of the query's filters
+3. Looker selects the most specific (smallest) matching aggregate table
+
+If a match is found, Looker queries the aggregate table instead of the base table.
+
+### Aggregate Table as a View
+
+Aggregate tables can also be defined as standalone views:
+
+```lookml
+view: orders_by_date_and_region {
+  derived_table: {
+    explore_source: orders {
+      column: created_date { field: orders.created_date }
+      column: region { field: users.region }
+      column: total_revenue { field: orders.total_revenue }
+      column: order_count { field: orders.count }
+    }
+  }
+  # field definitions...
+}
+```
+
+Then reference it in an explore aggregate_table using `materialization`:
+
+```lookml
+aggregate_table: orders_by_date_and_region {
+  query: { ... }
+  materialization: {
+    datagroup_trigger: daily_refresh
+  }
+}
+```
+
+---
+
+## 19. REFINEMENTS AND EXTENDS
+
+### Refinements
+
+Refinements modify an existing LookML object without editing the original file. Use `+` prefix on the object name.
+
+```lookml
+# Refinement of an explore (in a different file)
+explore: +orders {
+  label: "Orders (Extended)"
+
+  join: loyalty_status {
+    type: left_outer
+    sql_on: ${orders.user_id} = ${loyalty_status.user_id} ;;
+    relationship: many_to_one
+  }
+}
+
+# Refinement of a view
+view: +users {
+  dimension: full_name {
+    type: string
+    sql: CONCAT(${TABLE}.first_name, ' ', ${TABLE}.last_name) ;;
+  }
+
+  # Override an existing dimension
+  dimension: +email {
+    hidden: yes
+  }
+}
+```
+
+Refinements are applied in the order files are included. Later refinements override earlier ones.
+
+**Refinement rules:**
+- Can add new fields, joins, or parameters
+- Can override/modify existing field parameters
+- Can hide fields
+- Cannot remove a field entirely (use `hidden: yes`)
+- Multiple refinements to the same object stack (last-in wins for conflicting params)
+
+### Extends
+
+`extends` creates a true inheritance relationship. The extending object inherits all parameters from the base object.
+
+```lookml
+# Abstract base view
+view: base_entity {
+  extension: required               # Cannot be queried directly
+
+  dimension: id {
+    type: number
+    primary_key: yes
+    sql: ${TABLE}.id ;;
+    hidden: yes
+  }
+
+  dimension: created_at {
+    type: time
+    sql: ${TABLE}.created_at ;;
+    timeframes: [raw, date, week, month, year]
+  }
+
+  measure: count {
+    type: count
+  }
+}
+
+# Extending view
+view: orders {
+  extends: [base_entity]
+  sql_table_name: schema.orders ;;
+
+  # Inherits id, created_at, count from base_entity
+  # Can override inherited fields:
+  dimension: +created_at {
+    label: "Order Date"
+  }
+
+  dimension: status {
+    type: string
+    sql: ${TABLE}.status ;;
+  }
+}
+```
+
+**Extends vs Refinements:**
+- `extends` — inheritance; base must be defined somewhere; child gets all base fields
+- Refinements — modification; original object must exist; adds/modifies without full inheritance
+
+---
+
+## 20. DATAGROUPS AND CACHING
+
+Datagroups define when Looker's query cache expires and when PDTs rebuild.
+
+### Defining a Datagroup
+
+```lookml
+# In a model file
+datagroup: daily_refresh {
+  # How Looker detects new data
+  sql_trigger: SELECT MAX(updated_at)::VARCHAR FROM etl_log ;;
+
+  # Maximum cache age (even if trigger doesn't fire)
+  max_cache_age: "24 hours"
+
+  # Description for documentation
+  label: "Nightly ETL"
+  description: "Rebuilds after the nightly ETL completes, max once per 24 hours"
+}
+
+datagroup: hourly_refresh {
+  sql_trigger: SELECT FLOOR(EXTRACT(EPOCH FROM NOW()) / 3600) ;;
+  max_cache_age: "1 hour"
+}
+
+# Simple time-based datagroup (no SQL trigger)
+datagroup: twelve_hours {
+  max_cache_age: "12 hours"
+}
+```
+
+### Applying Datagroups
+
+```lookml
+# On an explore
+explore: orders {
+  persist_with: daily_refresh
+}
+
+# On a PDT
+view: user_facts {
+  derived_table: {
+    sql: SELECT ... ;;
+    persist_with: daily_refresh
+  }
+}
+
+# Simple time-based caching (no datagroup)
+explore: orders {
+  persist_for: "6 hours"
+}
+```
+
+### How sql_trigger Works
+
+Looker periodically evaluates `sql_trigger`. When the result changes from the last check, the cache is invalidated and PDTs are rebuilt. The poll frequency is configurable in Looker Admin settings.
+
+### Cache Precedence
+1. Field-level `persist_with` / `persist_for` (overrides explore setting)
+2. Explore-level `persist_with` / `persist_for`
+3. Model-level default (set in Looker Admin)
+
+---
+
+## 21. ACCESS CONTROL
+
+### Access Grants
+
+Access grants define named permissions. Users must have matching user attributes to see restricted content.
+
+```lookml
+# Define grants in the model file
+access_grant: financial_data {
+  user_attribute: can_view_financials
+  allowed_values: ["yes", "true"]
+}
+
+access_grant: executive_only {
+  user_attribute: user_role
+  allowed_values: ["executive", "vp", "c_suite"]
+}
+```
+
+Apply grants to fields, views, or explores:
+
+```lookml
+# Field-level restriction
+dimension: cost {
+  type: number
+  sql: ${TABLE}.cost ;;
+  required_access_grants: [financial_data]
+}
+
+# Explore-level restriction
+explore: hr_data {
+  required_access_grants: [executive_only]
+}
+
+# View-level restriction
+view: salary_data {
+  sql_table_name: hr.salaries ;;
+  required_access_grants: [executive_only]
+}
+```
+
+### Access Filters
+
+Access filters apply row-level security — they add a WHERE clause based on user attributes.
+
+```lookml
+explore: orders {
+  access_filter: {
+    field: orders.region
+    user_attribute: allowed_region
+  }
+  # A user with allowed_region = 'West' will automatically get:
+  # WHERE orders.region = 'West'
+  # A user with allowed_region = 'ALL' bypasses the filter
+}
+
+# Multiple access filters
+explore: orders {
+  access_filter: {
+    field: orders.region
+    user_attribute: allowed_region
+  }
+  access_filter: {
+    field: orders.department
+    user_attribute: allowed_department
+  }
+}
+```
+
+### sql_always_where vs Access Filters
+
+```lookml
+# sql_always_where applies to everyone, always — not configurable per user
+explore: orders {
+  sql_always_where: ${is_test_record} = false ;;
+}
+
+# Access filter is per-user, based on user attribute
+explore: orders {
+  access_filter: {
+    field: region
+    user_attribute: region_access
+  }
+}
+```
+
+### User Attributes in SQL
+
+```lookml
+dimension: user_specific_greeting {
+  type: string
+  sql: CONCAT('Hello, ', '{{ _user_attributes["first_name"] }}') ;;
+}
+
+# Use user attributes for dynamic table routing
+view: user_data {
+  sql_table_name: {{ _user_attributes["schema"] }}.users ;;
+}
+```
+
+---
+
+## 22. LOOKML DASHBOARD SYNTAX
+
+LookML dashboards (`.dashboard.lookml` files) define dashboards as code, enabling version control and programmatic management.
+
+### Basic Dashboard Structure
+
+```lookml
+- dashboard: sales_overview
+  title: Sales Overview
+  layout: newspaper          # newspaper (default), tile, static
+  preferred_viewer: dashboards-next
+  description: "Key sales metrics for leadership"
+  refresh: 1 hour           # Auto-refresh interval
+
+  # Dashboard-level filters
+  filters:
+  - name: date_filter
+    title: Date Range
+    type: date_filter
+    default_value: "90 days"
+    allow_multiple_values: false
+    required: false
+    explore: orders
+    field: orders.created_date
+
+  - name: region_filter
+    title: Region
+    type: field_filter
+    default_value: ''
+    explore: orders
+    field: users.region
+    listens_to_filters: []
+
+  # Dashboard elements (tiles)
+  elements:
+  - title: Total Revenue
+    name: total_revenue_tile
+    model: my_model
+    explore: orders
+    type: single_value
+    fields: [orders.total_revenue]
+    filters:
+      orders.status: "complete"
+    limit: 500
+    listen:
+      date_filter: orders.created_date
+      region_filter: users.region
+    row: 0
+    col: 0
+    width: 4
+    height: 2
+
+  - title: Revenue Over Time
+    name: revenue_over_time
+    model: my_model
+    explore: orders
+    type: looker_line
+    fields: [orders.created_month, orders.total_revenue]
+    sorts: [orders.created_month asc]
+    limit: 500
+    listen:
+      date_filter: orders.created_date
+    row: 0
+    col: 4
+    width: 16
+    height: 6
+
+  - title: Orders by Status
+    name: orders_by_status
+    model: my_model
+    explore: orders
+    type: looker_pie
+    fields: [orders.status, orders.count]
+    sorts: [orders.count desc]
+    limit: 500
+    row: 6
+    col: 0
+    width: 8
+    height: 6
+```
+
+### Dashboard Layout Parameters
+
+**Top-level dashboard parameters:**
+
+| Parameter | Description |
+|-----------|-------------|
+| `dashboard` | Unique identifier (slug) for the dashboard |
+| `title` | Display title |
+| `layout` | `newspaper` (auto-flow), `tile` (grid), `static` (pixel-precise) |
+| `preferred_viewer` | `dashboards-next` for new Looker dashboards |
+| `description` | Dashboard description |
+| `refresh` | Auto-refresh interval (e.g., `1 hour`, `5 minutes`) |
+| `filters` | Dashboard-level filter controls |
+| `elements` | Dashboard tiles (charts, text, buttons) |
+
+### Filter Parameters
+
+```lookml
+filters:
+- name: date_filter        # Internal reference name
+  title: "Date Range"      # Display label
+  type: date_filter        # Filter type
+  default_value: "30 days" # Default value
+  allow_multiple_values: false
+  required: false
+  explore: orders          # Explore to use for filter suggestions
+  field: orders.created_date  # Field the filter targets
+  listens_to_filters: [region_filter]  # This filter updates when others change
+```
+
+Filter types:
+- `date_filter` — date/time range picker
+- `field_filter` — dropdown or search based on a LookML field
+- `string_filter` — free-text input
+
+### Element Parameters
+
+```lookml
+elements:
+- title: "My Chart"
+  name: unique_element_name   # Must be unique within the dashboard
+  model: my_model
+  explore: orders
+  type: looker_bar            # Visualization type
+  fields: [orders.status, orders.count]
+  pivots: [orders.status]     # Pivot field
+  sorts: [orders.count desc]
+  filters:
+    orders.status: "complete,pending"
+  limit: 500
+  column_limit: 50
+
+  # Filter listening
+  listen:
+    date_filter: orders.created_date   # dashboard_filter_name: view.field
+
+  # Layout (newspaper layout uses 24-column grid)
+  row: 0                   # Row position (0-based)
+  col: 0                   # Column position (0-23)
+  width: 12                # Width in columns (1-24)
+  height: 6                # Height in rows
+
+  # Visualization config (vis-specific options)
+  plot_size_by_field: false
+  stacking: ""
+  show_value_labels: true
+  legend_position: center
+  x_axis_gridlines: false
+  y_axis_gridlines: true
+  show_view_names: true
+  ordering: none
+  show_null_labels: false
+```
+
+### Visualization Types
+
+Common `type` values for dashboard elements:
+
+| Type | Description |
+|------|-------------|
+| `looker_column` | Bar chart (vertical) |
+| `looker_bar` | Bar chart (horizontal) |
+| `looker_line` | Line chart |
+| `looker_area` | Area chart |
+| `looker_pie` | Pie chart |
+| `looker_scatter` | Scatter plot |
+| `looker_grid` | Data table / grid |
+| `looker_single_record` | Single record (one row, all fields as labels) |
+| `single_value` | Single KPI value |
+| `looker_map` | Map visualization |
+| `looker_geo_choropleth` | Choropleth map |
+| `looker_funnel` | Funnel chart |
+| `looker_waterfall` | Waterfall chart |
+| `looker_boxplot` | Box plot |
+| `looker_timeline` | Timeline / Gantt |
+| `text` | Text / markdown tile |
+| `button` | Button element |
+| `looker_google_map` | Google Maps |
+| `vis` | Custom visualization |
+
+### Text and Button Elements
+
+```lookml
+# Text tile (markdown supported)
+- title: ""
+  name: text_header
+  type: text
+  title_text: "Sales Dashboard"
+  body_text: "**Key metrics** for the sales team. Updated daily."
+  row: 0
+  col: 0
+  width: 24
+  height: 2
+
+# Button element
+- title: ""
+  name: link_button
+  type: button
+  rich_content_json: >
+    {"type":"button","text":"View Full Report","url":"https://example.com"}
+  row: 2
+  col: 0
+  width: 4
+  height: 2
+```
+
+### Dashboard with Table Calculations
+
+Elements can include inline table calculations:
+
+```lookml
+- title: Revenue by Product
+  name: revenue_by_product
+  model: my_model
+  explore: order_items
+  type: looker_bar
+  fields:
+  - products.category
+  - order_items.total_revenue
+  - order_items.count
+  dynamic_fields:
+  - category: table_calculation
+    expression: "${order_items.total_revenue} / ${order_items.count}"
+    label: Avg Revenue Per Order
+    value_format: "$#,##0.00"
+    value_format_name: ''
+    _kind_hint: measure
+    _type_hint: number
+  listen:
+    date_filter: order_items.created_date
+  row: 6
+  col: 12
+  width: 12
+  height: 8
+```
+
+---
+
+## 23. LOOKML FILTER EXPRESSION SYNTAX
+
+Filter expressions are used in `filters` blocks in measures, explores, and dashboards.
+
+### String Filters
+
+| Expression | Meaning |
+|-----------|---------|
+| `"complete"` | Equals "complete" |
+| `"complete,pending"` | Equals "complete" OR "pending" |
+| `"-complete"` | NOT equal to "complete" |
+| `"%complete%"` | Contains "complete" |
+| `"complete%"` | Starts with "complete" |
+| `"%complete"` | Ends with "complete" |
+| `"-%complete%"` | Does NOT contain "complete" |
+| `"NULL"` | Is null |
+| `"-NULL"` | Is not null |
+| `"EMPTY"` | Is empty string |
+
+### Number Filters
+
+| Expression | Meaning |
+|-----------|---------|
+| `"5"` | Equals 5 |
+| `"<>5"` | Not equal to 5 |
+| `">10"` | Greater than 10 |
+| `">=10"` | Greater than or equal to 10 |
+| `"<10"` | Less than 10 |
+| `"<=10"` | Less than or equal to 10 |
+| `"[5,10]"` | Between 5 and 10 (inclusive) |
+| `"(5,10)"` | Between 5 and 10 (exclusive) |
+| `"5,10,15"` | Equals 5, 10, or 15 |
+| `"NOT 5"` | Not 5 |
+| `"NULL"` | Is null |
+
+### Date Filters
+
+| Expression | Meaning |
+|-----------|---------|
+| `"7 days"` | Last 7 days (rolling) |
+| `"7 days ago for 7 days"` | 7-day window ending 7 days ago |
+| `"this month"` | Current calendar month |
+| `"last month"` | Previous calendar month |
+| `"this year"` | Current year |
+| `"last 3 months"` | Last 3 complete months |
+| `"2024-01-01 to 2024-12-31"` | Specific date range |
+| `"after 2024-01-01"` | After a specific date |
+| `"before 2024-01-01"` | Before a specific date |
+| `"today"` | Today |
+| `"yesterday"` | Yesterday |
+| `"this week"` | Current week |
+| `"NULL"` | Is null |
+
+### Boolean (YesNo) Filters
+
+| Expression | Meaning |
+|-----------|---------|
+| `"Yes"` | True |
+| `"No"` | False |
+
+---
+
+## 24. COMMON LOOKML PATTERNS
+
+### Pattern 1: Reusable Base View with Extends
+
+```lookml
+# base_entity.view.lkml
+view: base_entity {
+  extension: required
+
+  dimension: id {
+    type: number
+    primary_key: yes
+    hidden: yes
+    sql: ${TABLE}.id ;;
+  }
+
+  dimension_group: created {
+    type: time
+    timeframes: [raw, date, week, month, quarter, year]
+    sql: ${TABLE}.created_at ;;
+  }
+
+  measure: count {
+    type: count
+    drill_fields: [id]
+  }
+}
+
+# orders.view.lkml
+view: orders {
+  extends: [base_entity]
+  sql_table_name: schema.orders ;;
+
+  dimension: status {
+    type: string
+    sql: ${TABLE}.status ;;
+  }
+}
+```
+
+### Pattern 2: Fact Table with User Facts PDT
+
+```lookml
+# user_order_facts.view.lkml
+view: user_order_facts {
+  derived_table: {
+    sql:
+      SELECT
+        user_id,
+        COUNT(*) AS lifetime_order_count,
+        SUM(amount) AS lifetime_revenue,
+        MIN(created_at) AS first_order_at,
+        MAX(created_at) AS last_order_at
+      FROM orders
+      WHERE status NOT IN ('cancelled', 'test')
+      GROUP BY 1
+    ;;
+    persist_with: daily_refresh
+    indexes: ["user_id"]
+  }
+
+  dimension: user_id {
+    type: number
+    primary_key: yes
+    hidden: yes
+    sql: ${TABLE}.user_id ;;
+  }
+
+  dimension: lifetime_order_count {
+    type: number
+    sql: ${TABLE}.lifetime_order_count ;;
+  }
+
+  dimension: is_repeat_customer {
+    type: yesno
+    sql: ${TABLE}.lifetime_order_count > 1 ;;
+  }
+
+  dimension: customer_tier {
+    type: tier
+    tiers: [0, 1, 5, 10, 25]
+    sql: ${TABLE}.lifetime_order_count ;;
+    style: integer
+  }
+}
+```
+
+### Pattern 3: Dynamic Metric with Parameters
+
+```lookml
+view: orders {
+  parameter: metric_selector {
+    type: unquoted
+    allowed_values: {
+      label: "Revenue"
+      value: "revenue"
+    }
+    allowed_values: {
+      label: "Orders"
+      value: "orders"
+    }
+    allowed_values: {
+      label: "Avg Order Value"
+      value: "aov"
+    }
+  }
+
+  measure: selected_metric {
+    type: number
+    sql:
+      {% if metric_selector._parameter_value == 'revenue' %}
+        SUM(${amount})
+      {% elsif metric_selector._parameter_value == 'orders' %}
+        COUNT(*)
+      {% elsif metric_selector._parameter_value == 'aov' %}
+        AVG(${amount})
+      {% endif %}
+    ;;
+    label_from_parameter: metric_selector
+    value_format_name: decimal_2
+  }
+}
+```
+
+### Pattern 4: Row-Level Security with Access Filters
+
+```lookml
+# In model file
+explore: sales_data {
+  access_filter: {
+    field: sales_data.region
+    user_attribute: sales_region
+  }
+
+  access_filter: {
+    field: sales_data.team
+    user_attribute: sales_team
+  }
+}
+
+# Looker user attribute "sales_region" set to user's region
+# Looker user attribute "sales_team" set to user's team
+# Users only see data for their region AND team
+# Admin users with attribute value "ALL" see everything
+```
+
+### Pattern 5: Using Refinements for Marketplace Blocks
+
+```lookml
+# Original block view (do not edit)
+# included from: //google_analytics_block/views/sessions.view.lkml
+
+# Your refinement in your own file
+view: +ga_sessions {
+  # Add a new dimension
+  dimension: is_high_value_session {
+    type: yesno
+    sql: ${TABLE}.totals_transactionRevenue > 100 ;;
+  }
+
+  # Hide a field you don't need
+  dimension: +device__browser_size {
+    hidden: yes
+  }
+}
+```
+
+### Pattern 6: Symmetric Aggregates Across Joins
+
+```lookml
+explore: orders {
+  join: order_items {
+    type: left_outer
+    sql_on: ${orders.id} = ${order_items.order_id} ;;
+    relationship: one_to_many   # Fan-out join — causes duplicate rows
+  }
+}
+
+view: orders {
+  dimension: id {
+    type: number
+    primary_key: yes            # Required for symmetric aggregates
+    sql: ${TABLE}.id ;;
+  }
+
+  measure: total_revenue {
+    type: sum
+    sql: ${TABLE}.revenue ;;
+    # Looker uses SUM_DISTINCT with primary_key to avoid double-counting
+  }
+}
+```
+
+### Pattern 7: Always Filter Explore
+
+```lookml
+explore: orders {
+  # Always exclude test orders — applies to all users, all queries
+  sql_always_where: ${orders.is_test} IS NOT TRUE ;;
+
+  # Combine with user-specific access filter
+  access_filter: {
+    field: orders.region
+    user_attribute: region
+  }
+}
+```
+
+### Pattern 8: Liquid HTML for Rich Display
+
+```lookml
+dimension: status {
+  type: string
+  sql: ${TABLE}.status ;;
+  html:
+    {% if value == 'complete' %}
+      <span style="color: green; font-weight: bold;">{{ value }}</span>
+    {% elsif value == 'cancelled' %}
+      <span style="color: red;">{{ value }}</span>
+    {% elsif value == 'pending' %}
+      <span style="color: orange;">{{ value }}</span>
+    {% else %}
+      {{ value }}
+    {% endif %}
+  ;;
+}
+```
+
+### Pattern 9: Dimension Group for Time
+
+```lookml
+# dimension_group creates multiple timeframe dimensions from one definition
+dimension_group: created {
+  type: time
+  timeframes: [raw, time, date, week, month, quarter, year]
+  sql: ${TABLE}.created_at ;;
+  convert_tz: yes
+}
+
+# Generates fields: created_raw, created_time, created_date,
+# created_week, created_month, created_quarter, created_year
+```
+
+### Pattern 10: Using Sets for Drill Fields
+
+```lookml
+view: orders {
+  set: order_drill {
+    fields: [id, created_date, status, users.name, total_amount]
+  }
+
+  measure: count {
+    type: count
+    drill_fields: [order_drill*]   # Reference the set with *
+  }
+
+  measure: total_revenue {
+    type: sum
+    sql: ${amount} ;;
+    drill_fields: [order_drill*]
+  }
+}
+```
+
+---
+
+## 25. LOOKML SYNTAX RULES
+
+1. **Double semicolons**: All `sql` parameter values must end with `;;`
+   ```lookml
+   sql: ${TABLE}.column_name ;;    # Correct
+   ```
+
+2. **Braces for blocks**: Parameters with sub-parameters use `{}` blocks
+   ```lookml
+   dimension: my_field {
+     type: string
+     sql: ${TABLE}.col ;;
+   }
+   ```
+
+3. **Colon for key-value pairs**: Simple parameters use `parameter_name: value`
+   ```lookml
+   type: string
+   hidden: yes
+   label: "My Label"
+   ```
+
+4. **Quotes for strings**: String values use double quotes
+   ```lookml
+   label: "My Label"
+   connection: "database_name"
+   ```
+
+5. **Yes/no for booleans**: Use `yes` and `no` (not `true`/`false`)
+   ```lookml
+   hidden: yes
+   primary_key: no
+   ```
+
+6. **Indentation**: LookML uses 2-space indentation (convention, not enforced)
+
+7. **Comments**: Use `#` for line comments
+   ```lookml
+   # This is a comment
+   dimension: id { # Inline comment
+     type: number
+     sql: ${TABLE}.id ;;
+   }
+   ```
+
+8. **Includes**: Files must be included before their contents can be used
+   ```lookml
+   include: "/views/*.view.lkml"
+   ```
+
+9. **Unique names**: Field names must be unique within a view; explore names must be unique within a model
+
+10. **Lowercase identifiers**: Object names (views, explores, fields) use lowercase with underscores
+    ```lookml
+    view: my_view_name { ... }    # Correct
+    view: MyViewName { ... }      # Avoid
+    ```
+
+11. **Primary keys**: Every view used in a join should have a `primary_key: yes` dimension for correct symmetric aggregates
+
+12. **LookML dashboard YAML**: Dashboard files use YAML-like syntax with `-` for list items, NOT the `{}` block syntax used in view/model files
+
+13. **dimension_group**: When using `dimension_group`, the timeframe dimensions are accessed as `fieldname_timeframe` (e.g., `created_date`, `created_month`)
+
+14. **SQL in filters**: Inside `filters` on a measure, use LookML filter expressions (not raw SQL)
+    ```lookml
+    measure: complete_orders {
+      type: count
+      filters: [status: "complete"]   # LookML filter expression
+    }
+    ```
+
+---
+
+## 26. BEST PRACTICES
+
+### Modeling
+- Define `primary_key: yes` on the unique identifier of every view to enable symmetric aggregates
+- Use `type: left_outer` for joins unless you specifically need to exclude non-matching rows
+- Always specify `relationship` on joins accurately — incorrect values cause wrong aggregate numbers
+- Keep explores focused: don't add every possible join; only include what users need
+- Use `sql_always_where` to globally exclude test/deleted records
+
+### Performance
+- Use PDTs for heavy transformations run at ETL time, not query time
+- Apply datagroups aligned with your ETL schedule
+- Use aggregate awareness for common rollup queries (daily totals, by-region summaries)
+- Add `indexes` to PDTs on frequently-filtered or joined columns
+- Use `persist_for` or `persist_with` on expensive explores
+
+### Reusability
+- Create abstract base views with `extension: required` for shared fields (created_at, id, count)
+- Use `extends` to share field sets across similar tables
+- Use refinements (not file editing) to customize third-party or marketplace blocks
+- Define sets for commonly reused field lists: `set: detail { fields: [id, created_date, ...] }`
+- Use project constants in `manifest.lkml` for environment-specific values (schema names, etc.)
+
+### Security
+- Use `access_filter` for row-level security, not `sql_always_where` (access_filter is user-aware)
+- Use `access_grant` + `required_access_grants` for field- and explore-level access control
+- Never hardcode user-specific logic in SQL; use `_user_attributes` Liquid variables
+- Hide sensitive fields with `hidden: yes` rather than relying on explore field exclusions
+
+### Naming
+- Use `snake_case` for all LookML identifiers
+- Use consistent suffixes: `_id` for foreign keys, `_at` for timestamps, `_date` for dates, `_count` for count measures, `_total` for sum measures
+- Prefix PDT views: `pdt_`, `fact_`, or `agg_` to distinguish from physical table views
+
+### Maintenance
+- Use `tags` on fields and explores for documentation and field search
+- Write `description` on every dimension and measure users will see
+- Use `group_label` to organize related fields in the field picker
+- Comment complex SQL logic in LookML
+ 

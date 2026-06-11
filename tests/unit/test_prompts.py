@@ -5,6 +5,7 @@ from tableau_migrate.agent.prompts import (
     GENERATE_SYSTEM_PROMPT,
     VALIDATE_SYSTEM_PROMPT,
     get_system_prompt,
+    _LOOKML_REFERENCE,
 )
 
 ALL_PHASES = ["ingest", "analyze", "generate", "validate"]
@@ -201,3 +202,73 @@ class TestGeneratePromptDerivedTableInstructions:
     def test_generate_prompt_mentions_sql_table_name_null(self):
         lower = GENERATE_SYSTEM_PROMPT.lower()
         assert "sql_table_name" in lower or "null" in lower
+
+
+class TestLookmlReferenceLoaded:
+    """Task 2.1: _LOOKML_REFERENCE constant is loaded from lookml-reference.txt."""
+
+    def test_lookml_reference_is_string(self):
+        assert isinstance(_LOOKML_REFERENCE, str)
+
+    def test_lookml_reference_is_non_empty(self):
+        assert len(_LOOKML_REFERENCE.strip()) > 0, (
+            "Expected _LOOKML_REFERENCE to be non-empty; "
+            "check that lookml-reference.txt exists in knowledge/lookml/"
+        )
+
+    def test_lookml_reference_contains_lookml_content(self):
+        assert "LookML" in _LOOKML_REFERENCE or "lookml" in _LOOKML_REFERENCE.lower()
+
+
+class TestGeneratePromptContainsReference:
+    """Task 2.2: get_system_prompt('generate') includes the full LookML reference."""
+
+    def test_generate_prompt_has_reference_section_header(self):
+        prompt = get_system_prompt("generate")
+        assert "## LookML Complete Reference" in prompt
+
+    def test_generate_prompt_contains_reference_content(self):
+        prompt = get_system_prompt("generate")
+        assert _LOOKML_REFERENCE in prompt
+
+    def test_generate_prompt_still_has_original_instructions(self):
+        prompt = get_system_prompt("generate")
+        assert "write_lookml_file" in prompt
+        assert "dimension" in prompt.lower()
+
+
+class TestDashboardEnrichPromptContainsReference:
+    """Task 2.3: get_system_prompt('generate_dashboard') includes the full LookML reference."""
+
+    def test_dashboard_enrich_prompt_has_reference_section_header(self):
+        prompt = get_system_prompt("generate_dashboard")
+        assert "## LookML Complete Reference" in prompt
+
+    def test_dashboard_enrich_prompt_contains_reference_content(self):
+        prompt = get_system_prompt("generate_dashboard")
+        assert _LOOKML_REFERENCE in prompt
+
+    def test_dashboard_enrich_prompt_still_has_original_instructions(self):
+        prompt = get_system_prompt("generate_dashboard")
+        assert "write_lookml_file" in prompt
+        assert "dashboard" in prompt.lower()
+
+
+class TestNonGenerationPromptsNoReference:
+    """Task 2.4: analyze, validate, ingest, describe prompts do NOT contain the reference."""
+
+    def test_analyze_prompt_no_reference_header(self):
+        assert "## LookML Complete Reference" not in get_system_prompt(
+            "analyze")
+
+    def test_validate_prompt_no_reference_header(self):
+        assert "## LookML Complete Reference" not in get_system_prompt(
+            "validate")
+
+    def test_ingest_prompt_no_reference_header(self):
+        assert "## LookML Complete Reference" not in get_system_prompt(
+            "ingest")
+
+    def test_describe_prompt_no_reference_header(self):
+        assert "## LookML Complete Reference" not in get_system_prompt(
+            "describe")

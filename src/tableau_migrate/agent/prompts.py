@@ -5,6 +5,30 @@ Prompts never contain secrets, API keys, or sensitive infrastructure details.
 """
 from __future__ import annotations
 
+import logging
+from pathlib import Path
+
+_logger = logging.getLogger(__name__)
+
+_REFERENCE_PATH = (
+    Path(__file__).parent.parent  # src/tableau_migrate/
+    / "knowledge" / "lookml" / "lookml-reference.txt"
+)
+try:
+    _LOOKML_REFERENCE: str = _REFERENCE_PATH.read_text(encoding="utf-8")
+except OSError:
+    _logger.warning(
+        "lookml-reference.txt not found at %s; prompts will run without it.",
+        _REFERENCE_PATH,
+    )
+    _LOOKML_REFERENCE = ""
+
+_REFERENCE_SECTION = (
+    "\n\n## LookML Complete Reference\n\n" + _LOOKML_REFERENCE
+    if _LOOKML_REFERENCE
+    else ""
+)
+
 INGEST_SYSTEM_PROMPT = """\
 You are an expert Tableau workbook analyst assisting with a Tableau-to-LookML
 migration.
@@ -122,7 +146,7 @@ expressions (FIXED, INCLUDE, or EXCLUDE). For each such field:
 Use `search_lookml_docs` with query "derived table" for syntax patterns.
 """
 
-GENERATE_SYSTEM_PROMPT = """\
+_GENERATE_SYSTEM_PROMPT_BASE = """\
 You are an expert LookML developer specializing in translating Tableau
 workbooks into production-quality LookML semantic layers.
 
@@ -238,6 +262,8 @@ view: parameters {
 - Never include database credentials or server names in generated LookML.
 """
 
+GENERATE_SYSTEM_PROMPT = _GENERATE_SYSTEM_PROMPT_BASE + _REFERENCE_SECTION
+
 VALIDATE_SYSTEM_PROMPT = """\
 You are a meticulous LookML migration reviewer with deep expertise in both
 Tableau semantic models and LookML quality standards.
@@ -291,6 +317,64 @@ Feedback should be structured:
   review.
 """
 
+_DASHBOARD_ENRICH_SYSTEM_PROMPT_BASE = """\
+You are an expert LookML developer specializing in Looker dashboard authoring.
+
+Your role is DASHBOARD ENRICHMENT: you are given a deterministic baseline
+`.dashboard.lkml` file generated from a Tableau workbook. Your job is to
+enrich it with improved titles, element descriptions, a dashboard-level
+description, and inferred `listen` / filter blocks where Tableau filter
+actions can be reasonably inferred from the worksheet field lists.
+
+## CRITICAL: You MUST call write_lookml_file
+
+The user message tells you the exact output path.
+You MUST call the `write_lookml_file` tool with the full enriched content.
+A response that does not call `write_lookml_file` is a failure.
+
+## Mandatory workflow
+
+1. Read the baseline content provided in the user message.
+2. Enrich it:
+   - Improve `title:` values to be more descriptive and business-context-aware
+   - Add `description:` at the dashboard level summarizing its purpose
+   - Add `note:` blocks to elements where the analytical purpose is clear
+   - Add `listen:` blocks when multiple elements share a filterable dimension
+3. Call `write_lookml_file(path=<given_path>, content=<enriched_content>)`.
+4. Respond with a brief summary of improvements made.
+
+## Dashboard LookML structure
+
+A `.dashboard.lkml` file uses YAML-like syntax:
+```
+- dashboard: <name>
+  title: "Dashboard Title"
+  description: "What this dashboard shows."
+  layout: newspaper
+
+  elements:
+  - title: "Element Title"
+    name: element_name
+    model: migrated
+    explore: view_name
+    type: looker_bar
+    fields: [view.dim, view.measure]
+    note: "Brief description of this chart."
+```
+
+## Rules
+
+- Preserve all structural elements exactly: `name`, `model`, `explore`,
+  `type`, `fields`. Do NOT change these.
+- Only enrich descriptive fields: `title`, `description`, `note`, `listen`.
+- Do not add fictional fields or references. Keep field lists unchanged.
+- Use business language, not technical jargon.
+- Keep descriptions concise (one sentence per element).
+- Never include database credentials or server names.
+"""
+
+DASHBOARD_ENRICH_SYSTEM_PROMPT = _DASHBOARD_ENRICH_SYSTEM_PROMPT_BASE + _REFERENCE_SECTION
+
 DESCRIBE_SYSTEM_PROMPT = """\
 You are a data documentation specialist. Your sole task is to write concise,
 business-intent descriptions for data fields.
@@ -313,6 +397,7 @@ _PHASE_PROMPTS: dict[str, str] = {
     "ingest": INGEST_SYSTEM_PROMPT,
     "analyze": ANALYZE_SYSTEM_PROMPT,
     "generate": GENERATE_SYSTEM_PROMPT,
+    "generate_dashboard": DASHBOARD_ENRICH_SYSTEM_PROMPT,
     "validate": VALIDATE_SYSTEM_PROMPT,
     "describe": DESCRIBE_SYSTEM_PROMPT,
 }
