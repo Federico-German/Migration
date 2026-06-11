@@ -302,9 +302,30 @@ The FastAPI backend exposes:
 | `GET` | `/api/migrations/{id}/lookml` | Generated `.lkml` file contents |
 | `GET` | `/api/migrations/{id}/reports` | All report files (markdown, CSV) |
 | `GET` | `/api/migrations/{id}/reasoning` | LLM reasoning log |
-| `PUT` | `/api/migrations/{id}/fields/{name}` | Update a field's LookML type |
+| `PUT` | `/api/migrations/{id}/fields/{name}` | Update a field's LookML type in the semantic model |
 | `POST` | `/api/migrations/{id}/decisions` | Submit a human decision |
 | `WS` | `/ws/migrate/{id}` | WebSocket stream of live pipeline events |
+| `GET` | `/api/migrations/{id}/review-summary` | Summary of fields needing human review (counts + list) |
+| `GET` | `/api/migrations/{id}/fields/{name}/context` | Full context for a specific field (formula, SQL, confidence, generated LookML) |
+| `PUT` | `/api/migrations/{id}/fields/{name}/accept` | Save a human-accepted LookML override for a field |
+| `GET` | `/api/migrations/{id}/overrides` | List all saved field overrides for a run |
+| `POST` | `/api/migrations/{id}/apply-overrides` | Patch `.lkml` files on disk with all saved overrides |
+
+## Interactive Review Workflow
+
+After a migration run completes, fields flagged as `needs_human_review` (low confidence or high migration risk) can be reviewed and corrected without re-running the pipeline.
+
+### Workflow
+
+1. **Inspect the review summary** — `GET /api/migrations/{id}/review-summary` returns total field counts, how many were auto-translated, and a list of fields still needing review.
+2. **Load field context** — `GET /api/migrations/{id}/fields/{view.field}/context` returns the original Tableau formula, inferred SQL, LookML type, confidence score, reasoning, and the current generated LookML block.
+3. **Accept or correct a field** — `PUT /api/migrations/{id}/fields/{view.field}/accept` saves an override entry (the corrected LookML block) to `overrides.json` inside the run directory. No `.lkml` files are modified yet.
+4. **Apply all overrides** — `POST /api/migrations/{id}/apply-overrides` patches the `.lkml` files on disk with every saved override, replacing the auto-generated block for each accepted field.
+5. **Inspect saved overrides** — `GET /api/migrations/{id}/overrides` lists all accepted overrides at any time.
+
+Override entries are stored as `FieldOverrideEntry` records in `<run-dir>/overrides.json` (fields: `field`, `view`, `lookml`, `accepted_at`). Applying overrides is idempotent — re-running `apply-overrides` re-patches the same fields.
+
+The web UI exposes this workflow via the `useFieldReview` hook and the `/explore/[id]` tabbed explorer.
 
 ## Documentation
 
