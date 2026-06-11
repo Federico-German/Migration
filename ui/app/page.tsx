@@ -29,9 +29,16 @@ function RunCard({ run }: { run: RunSummary }) {
     >
       <CardHeader className="pb-2">
         <div className="flex items-center justify-between">
-          <CardTitle className="text-base font-mono truncate">
-            {run.id}
-          </CardTitle>
+          <div className="min-w-0 flex-1 mr-2">
+            <CardTitle className="text-base truncate">
+              {run.workbook_name ?? run.id}
+            </CardTitle>
+            {run.workbook_name && (
+              <p className="text-xs text-muted-foreground font-mono truncate mt-0.5">
+                {run.id}
+              </p>
+            )}
+          </div>
           <Badge variant={statusVariant(run.status)}>{run.status}</Badge>
         </div>
       </CardHeader>
@@ -60,7 +67,7 @@ export default function DashboardPage() {
   return (
     <div className="min-h-screen bg-background">
       <header className="border-b px-6 py-4 flex items-center justify-between">
-        <h1 className="text-xl font-semibold">tableau-migrate</h1>
+        <h1 className="text-xl font-semibold">Migration Tool</h1>
         <UploadDialog onStarted={handleStarted} />
       </header>
       <main className="max-w-4xl mx-auto px-6 py-8">

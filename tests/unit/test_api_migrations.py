@@ -117,6 +117,80 @@ def test_no_write_event_closure_in_module():
 
 
 @pytest.mark.unit
+def test_run_summary_workbook_name_from_twbx(tmp_path):
+    """_run_summary returns workbook_name from input/*.twbx stem."""
+    run_dir = tmp_path / "run-xyz"
+    input_dir = run_dir / "input"
+    input_dir.mkdir(parents=True)
+    (input_dir / "Sales Dashboard.twbx").write_bytes(b"")
+    (run_dir / ".complete").write_text("")
+
+    from tableau_migrate.api.routes.migrations import _run_summary
+
+    summary = _run_summary(run_dir)
+    assert summary["workbook_name"] == "Sales Dashboard"
+
+
+@pytest.mark.unit
+def test_run_summary_workbook_name_from_twb(tmp_path):
+    """_run_summary returns workbook_name from input/*.twb stem."""
+    run_dir = tmp_path / "run-twb"
+    input_dir = run_dir / "input"
+    input_dir.mkdir(parents=True)
+    (input_dir / "HR Attrition.twb").write_bytes(b"")
+    (run_dir / ".complete").write_text("")
+
+    from tableau_migrate.api.routes.migrations import _run_summary
+
+    summary = _run_summary(run_dir)
+    assert summary["workbook_name"] == "HR Attrition"
+
+
+@pytest.mark.unit
+def test_run_summary_workbook_name_null_when_no_workbook(tmp_path):
+    """_run_summary returns workbook_name=None when only datasource file present."""
+    run_dir = tmp_path / "run-tds"
+    input_dir = run_dir / "input"
+    input_dir.mkdir(parents=True)
+    (input_dir / "my_source.tds").write_bytes(b"")
+    (run_dir / ".complete").write_text("")
+
+    from tableau_migrate.api.routes.migrations import _run_summary
+
+    summary = _run_summary(run_dir)
+    assert summary["workbook_name"] is None
+
+
+@pytest.mark.unit
+def test_run_summary_workbook_name_null_when_input_missing(tmp_path):
+    """_run_summary returns workbook_name=None when input/ directory is absent."""
+    run_dir = tmp_path / "run-noinput"
+    run_dir.mkdir()
+    (run_dir / ".running").write_text("")
+
+    from tableau_migrate.api.routes.migrations import _run_summary
+
+    summary = _run_summary(run_dir)
+    assert summary["workbook_name"] is None
+
+
+@pytest.mark.unit
+def test_run_summary_workbook_name_available_while_running(tmp_path):
+    """_run_summary includes workbook_name even when pipeline is still running."""
+    run_dir = tmp_path / "run-running"
+    input_dir = run_dir / "input"
+    input_dir.mkdir(parents=True)
+    (input_dir / "Live Report.twbx").write_bytes(b"")
+    (run_dir / ".running").write_text("")
+
+    from tableau_migrate.api.routes.migrations import _run_summary
+
+    summary = _run_summary(run_dir)
+    assert summary["workbook_name"] == "Live Report"
+    assert summary["status"] == "running"
+
+
+@pytest.mark.unit
 def test_upload_invalid_file_type(tmp_path):
     client = _make_client(tmp_path)
     response = client.post(

@@ -5,6 +5,7 @@ export interface RunSummary {
   status: "running" | "complete" | "paused" | "failed" | "unknown";
   created_at: string;
   field_count?: number;
+  workbook_name?: string | null;
 }
 
 export interface FieldUpdate {

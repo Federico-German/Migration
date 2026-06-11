@@ -1,10 +1,11 @@
 "use client";
-import { use, useState } from "react";
+import { use, useEffect, useState } from "react";
 import Link from "next/link";
 import { PipelineProgress } from "@/components/pipeline/PipelineProgress";
 import { LiveLog } from "@/components/pipeline/LiveLog";
 import { DecisionCard } from "@/components/pipeline/DecisionCard";
 import { useMigrationStream } from "@/hooks/useMigrationStream";
+import { api } from "@/lib/api";
 import { AlertCircle, CheckCircle2, WifiOff } from "lucide-react";
 
 interface PageProps {
@@ -18,6 +19,14 @@ export default function MonitorPage({ params }: PageProps) {
   const [resolvedFields, setResolvedFields] = useState<Set<string>>(
     new Set()
   );
+  const [workbookName, setWorkbookName] = useState<string | null>(null);
+
+  useEffect(() => {
+    api.listMigrations().then((runs) => {
+      const run = runs.find((r) => r.id === id);
+      if (run?.workbook_name) setWorkbookName(run.workbook_name);
+    }).catch(() => { });
+  }, [id]);
 
   function handleResolved(field: string) {
     setResolvedFields((prev) => new Set([...prev, field]));
@@ -34,9 +43,12 @@ export default function MonitorPage({ params }: PageProps) {
           <Link href="/" className="text-sm text-muted-foreground hover:underline">
             ← Dashboard
           </Link>
-          <h1 className="text-lg font-semibold mt-1 font-mono truncate">
-            {id}
+          <h1 className="text-lg font-semibold mt-1 truncate">
+            {workbookName ?? id}
           </h1>
+          {workbookName && (
+            <p className="text-xs text-muted-foreground font-mono truncate">{id}</p>
+          )}
         </div>
         <div className="flex items-center gap-2 text-sm">
           {connected ? (

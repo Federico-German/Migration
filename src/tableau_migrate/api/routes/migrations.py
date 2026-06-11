@@ -42,6 +42,17 @@ def _run_status(run_dir: Path) -> str:
     return "unknown"
 
 
+def _workbook_name(run_dir: Path) -> str | None:
+    input_dir = run_dir / "input"
+    if not input_dir.is_dir():
+        return None
+    for ext in (".twb", ".twbx"):
+        for f in input_dir.iterdir():
+            if f.suffix.lower() == ext:
+                return f.stem
+    return None
+
+
 def _run_summary(run_dir: Path) -> dict[str, Any]:
     mtime = run_dir.stat().st_mtime
     created_at = datetime.fromtimestamp(mtime, tz=timezone.utc).isoformat()
@@ -49,6 +60,7 @@ def _run_summary(run_dir: Path) -> dict[str, Any]:
         "id": run_dir.name,
         "status": _run_status(run_dir),
         "created_at": created_at,
+        "workbook_name": _workbook_name(run_dir),
     }
 
 

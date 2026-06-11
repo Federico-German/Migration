@@ -35,6 +35,14 @@ export default function ExplorerPage({ params }: PageProps) {
   const [reasoning, setReasoning] = useState<ReasoningRecord[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const [workbookName, setWorkbookName] = useState<string | null>(null);
+
+  useEffect(() => {
+    api.listMigrations().then((runs) => {
+      const run = runs.find((r) => r.id === id);
+      if (run?.workbook_name) setWorkbookName(run.workbook_name);
+    }).catch(() => { });
+  }, [id]);
 
   useEffect(() => {
     Promise.all([
@@ -82,7 +90,12 @@ export default function ExplorerPage({ params }: PageProps) {
           >
             ← Dashboard
           </Link>
-          <h1 className="text-base font-semibold font-mono mt-0.5">{id}</h1>
+          <h1 className="text-base font-semibold mt-0.5 truncate">
+            {workbookName ?? id}
+          </h1>
+          {workbookName && (
+            <p className="text-xs text-muted-foreground font-mono truncate">{id}</p>
+          )}
         </div>
       </header>
 
@@ -94,16 +107,16 @@ export default function ExplorerPage({ params }: PageProps) {
           <p className="text-sm text-destructive">{error}</p>
         )}
         {!loading && !error && (
-          <Tabs defaultValue="graph">
+          <Tabs defaultValue="fields">
             <TabsList className="mb-4">
-              <TabsTrigger value="graph">Graph</TabsTrigger>
               <TabsTrigger value="fields">
                 Fields {allFields.length > 0 && `(${allFields.length})`}
               </TabsTrigger>
+              <TabsTrigger value="graph">Graph</TabsTrigger>
               <TabsTrigger value="lookml">LookML</TabsTrigger>
-              <TabsTrigger value="reports">Reports</TabsTrigger>
+              <TabsTrigger value="reports">Debugging</TabsTrigger>
+              <TabsTrigger value="diff">Mapping</TabsTrigger>
               <TabsTrigger value="reasoning">Reasoning</TabsTrigger>
-              <TabsTrigger value="diff">Diff</TabsTrigger>
             </TabsList>
 
             <TabsContent value="graph">
