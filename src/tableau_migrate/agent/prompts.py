@@ -208,6 +208,9 @@ view: <view_name> {
 - All sql expressions must end with `;;`.
 - Use snake_case for all view and field names.
 - Use Title Case for all labels.
+- Within a view, always use shorthand `${field_name}` to reference other
+  fields in the same view. Never use `${view_name.field_name}` for
+  same-view references — that form is reserved for cross-view joins.
 
 ## Derived Table Views
 
