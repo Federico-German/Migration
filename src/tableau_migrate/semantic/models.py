@@ -78,6 +78,7 @@ class NormalizedWorksheet(BaseModel):
     name: str
     label: str
     datasource_name: Optional[str] = None
+    mark_type: Optional[str] = None
     used_field_names: List[str] = Field(default_factory=list)
 
     model_config = {"frozen": True}

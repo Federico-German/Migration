@@ -525,6 +525,7 @@ def _normalize_worksheets(
                 name=ws_norm,
                 label=ws.name,
                 datasource_name=ws.datasource_name,
+                mark_type=ws.mark_type,
                 used_field_names=used_field_names,
             )
         )

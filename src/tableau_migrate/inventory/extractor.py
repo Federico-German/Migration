@@ -255,10 +255,16 @@ def _extract_worksheets(
             ws_el, all_fields
         )
 
+        mark_el = ws_el.find(".//mark")
+        mark_type: str | None = None
+        if mark_el is not None:
+            mark_type = mark_el.get("class") or None
+
         result.append(
             WorksheetInventory(
                 name=ws_name,
                 datasource_name=datasource_name,
+                mark_type=mark_type,
                 fields_by_datasource=fields_by_datasource,
                 analytics_features=analytics_features,
             )

@@ -97,6 +97,7 @@ class WorksheetInventory(BaseModel):
 
     name: str
     datasource_name: Optional[str] = None
+    mark_type: Optional[str] = None
     fields_by_datasource: Dict[str, List[FieldRef]] = Field(
         default_factory=dict
     )

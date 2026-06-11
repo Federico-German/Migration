@@ -113,6 +113,77 @@ class TestNormalizeBinMetadataPropagation:
         assert bin_field.calculation_class == "bin"
         assert bin_field.bin_size_parameter is not None
 
+    # ---------------------------------------------------------------------------
+    # 2.1 RED: NormalizedWorksheet has mark_type field
+    # ---------------------------------------------------------------------------
+
+    def test_normalized_worksheet_has_mark_type_field(self):
+        """NormalizedWorksheet must have mark_type attribute defaulting to None."""
+        from tableau_migrate.semantic.models import NormalizedWorksheet
+
+        ws = NormalizedWorksheet(
+            id="test-id",
+            name="sheet",
+            label="Sheet",
+        )
+        assert hasattr(ws, "mark_type")
+        assert ws.mark_type is None
+
+    def test_normalized_worksheet_mark_type_can_be_set(self):
+        """NormalizedWorksheet must accept a string mark_type value."""
+        from tableau_migrate.semantic.models import NormalizedWorksheet
+
+        ws = NormalizedWorksheet(
+            id="test-id",
+            name="sheet",
+            label="Sheet",
+            mark_type="Bar",
+        )
+        assert ws.mark_type == "Bar"
+
+    # ---------------------------------------------------------------------------
+    # 2.3 RED: normalize_inventory passes mark_type through to NormalizedWorksheet
+    # ---------------------------------------------------------------------------
+
+    def test_mark_type_passed_through_normalization(self):
+        """mark_type from WorksheetInventory must appear on NormalizedWorksheet."""
+        from tableau_migrate.inventory.models import (
+            DatasourceInventory,
+            WorkbookInventory,
+            WorksheetInventory,
+        )
+        from tableau_migrate.semantic.normalize import normalize_inventory
+
+        inv = WorkbookInventory(
+            workbook_name="Test",
+            datasources=[
+                DatasourceInventory(name="ds1", caption="DS1"),
+            ],
+            worksheets=[
+                WorksheetInventory(
+                    name="Bar Sheet",
+                    mark_type="Bar",
+                    datasource_name="ds1",
+                ),
+                WorksheetInventory(
+                    name="Pie Sheet",
+                    mark_type="Pie",
+                    datasource_name="ds1",
+                ),
+                WorksheetInventory(
+                    name="No Mark Sheet",
+                    mark_type=None,
+                    datasource_name="ds1",
+                ),
+            ],
+        )
+        normalized = normalize_inventory(inv)
+        ws_map = {ws.label: ws.mark_type for ws in normalized.worksheets}
+
+        assert ws_map["Bar Sheet"] == "Bar"
+        assert ws_map["Pie Sheet"] == "Pie"
+        assert ws_map["No Mark Sheet"] is None
+
     def test_non_bin_field_has_no_bin_metadata(self):
         """Non-bin fields must not receive bin metadata during normalization."""
         from tableau_migrate.inventory.models import (

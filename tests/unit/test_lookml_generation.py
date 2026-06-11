@@ -379,6 +379,97 @@ def test_dimensions_do_not_get_drill_fields():
             )
 
 
+# ---------------------------------------------------------------------------
+# 5.1 RED: write_lookml_project creates dashboards/ dir and .dashboard.lkml
+# ---------------------------------------------------------------------------
+
+@pytest.mark.unit
+def test_write_lookml_project_creates_dashboard_file(tmp_path):
+    """5.1 write_lookml_project must write .dashboard.lkml for each dashboard."""
+    from tableau_migrate.lookml.writer import write_lookml_project
+    from tableau_migrate.semantic.models import (
+        NormalizedSemanticLayer,
+        NormalizedDashboard,
+        NormalizedWorksheet,
+        NormalizedDatasource,
+    )
+
+    normalized = NormalizedSemanticLayer(
+        id="layer-1",
+        name="test",
+        label="Test",
+        dashboards=[
+            NormalizedDashboard(
+                id="db-1",
+                name="sales_overview",
+                label="Sales Overview",
+                worksheet_names=["Revenue by Region"],
+            ),
+        ],
+        worksheets=[
+            NormalizedWorksheet(
+                id="ws-1",
+                name="revenue_by_region",
+                label="Revenue by Region",
+                datasource_name="sales_data",
+                mark_type="Bar",
+                used_field_names=[],
+            ),
+        ],
+        datasources=[
+            NormalizedDatasource(
+                id="ds-1",
+                name="sales_data",
+                label="Sales Data",
+                fields=[],
+            ),
+        ],
+    )
+
+    write_lookml_project(normalized, tmp_path)
+
+    dashboards_dir = tmp_path / "lookml" / "dashboards"
+    assert dashboards_dir.exists(), "dashboards/ dir must be created"
+
+    db_file = dashboards_dir / "sales_overview.dashboard.lkml"
+    assert db_file.exists(), ".dashboard.lkml file must be written"
+    content = db_file.read_text()
+    assert "sales_overview" in content
+
+
+@pytest.mark.unit
+def test_write_lookml_project_no_dashboards_dir_when_empty(tmp_path):
+    """5.3 No dashboards/ dir when semantic layer has no dashboards."""
+    from tableau_migrate.lookml.writer import write_lookml_project
+    from tableau_migrate.semantic.models import (
+        NormalizedSemanticLayer,
+        NormalizedDatasource,
+    )
+
+    normalized = NormalizedSemanticLayer(
+        id="layer-1",
+        name="test",
+        label="Test",
+        dashboards=[],
+        worksheets=[],
+        datasources=[
+            NormalizedDatasource(
+                id="ds-1",
+                name="sales_data",
+                label="Sales Data",
+                fields=[],
+            ),
+        ],
+    )
+
+    write_lookml_project(normalized, tmp_path)
+
+    dashboards_dir = tmp_path / "lookml" / "dashboards"
+    assert not dashboards_dir.exists(), (
+        "dashboards/ dir must NOT be created when there are no dashboards"
+    )
+
+
 @pytest.mark.unit
 def test_lookml_generation_never_calls_openai(
     simple_workbook_path, openai_mock_that_fails, monkeypatch

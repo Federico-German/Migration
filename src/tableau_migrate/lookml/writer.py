@@ -4,6 +4,7 @@ from __future__ import annotations
 from pathlib import Path
 from typing import List, Optional
 
+from tableau_migrate.lookml.dashboard import render_dashboard
 from tableau_migrate.lookml.renderer import render_view
 from tableau_migrate.semantic.models import (
     NormalizedJoinRelationship,
@@ -44,6 +45,18 @@ def write_lookml_project(
     )
     model_file = models_dir / "migrated.model.lkml"
     model_file.write_text(model_content, encoding="utf-8")
+
+    if normalized.dashboards:
+        dashboards_dir = output_dir / "lookml" / "dashboards"
+        dashboards_dir.mkdir(parents=True, exist_ok=True)
+        for db in normalized.dashboards:
+            artifact = render_dashboard(
+                db,
+                list(normalized.worksheets),
+                list(normalized.datasources),
+            )
+            db_file = dashboards_dir / f"{db.name}.dashboard.lkml"
+            db_file.write_text(artifact.content, encoding="utf-8")
 
 
 def _render_model(

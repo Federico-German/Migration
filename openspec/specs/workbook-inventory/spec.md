@@ -10,6 +10,8 @@ The workbook name SHALL be derived using the following priority:
 
 The workbook name SHALL NOT be derived from the `source-build` attribute, which contains the Tableau application version string.
 
+Each worksheet in the inventory SHALL include a `mark_type` field extracted from the `class` attribute of the first `<mark>` element found within the worksheet's XML subtree. When no `<mark>` element exists or the `class` attribute is absent, `mark_type` SHALL be `None`.
+
 #### Scenario: Dashboards are listed
 - **WHEN** a workbook containing one or more dashboards is processed
 - **THEN** every dashboard appears in the inventory with its name and a stable reference
@@ -25,6 +27,26 @@ The workbook name SHALL NOT be derived from the `source-build` attribute, which 
 #### Scenario: Fields from different datasource dependencies are not conflated
 - **WHEN** a worksheet references fields from both `Attrition data` and `Parameters` datasources
 - **THEN** the `Attrition data` fields are attributed to `Attrition data` and the `Parameters` fields are attributed to `Parameters`
+
+#### Scenario: Worksheet mark type is extracted from mark element
+- **WHEN** a worksheet contains `<mark class="Bar">` in its XML subtree
+- **THEN** the `WorksheetInventory.mark_type` is `"Bar"`
+
+#### Scenario: Pie mark type is extracted
+- **WHEN** a worksheet contains `<mark class="Pie">`
+- **THEN** the `WorksheetInventory.mark_type` is `"Pie"`
+
+#### Scenario: Automatic mark type is extracted
+- **WHEN** a worksheet contains `<mark class="Automatic">`
+- **THEN** the `WorksheetInventory.mark_type` is `"Automatic"`
+
+#### Scenario: Missing mark element produces None
+- **WHEN** a worksheet has no `<mark>` element in its XML subtree
+- **THEN** the `WorksheetInventory.mark_type` is `None`
+
+#### Scenario: Mark element without class attribute produces None
+- **WHEN** a worksheet has a `<mark>` element with no `class` attribute
+- **THEN** the `WorksheetInventory.mark_type` is `None`
 
 #### Scenario: Data sources are listed
 - **WHEN** a workbook containing one or more data sources is processed

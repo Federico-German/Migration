@@ -495,6 +495,215 @@ class TestMultipleDrillPathContainers:
         assert len(ds.drill_paths) == 2
 
 
+# ---------------------------------------------------------------------------
+# 1.1 RED: WorksheetInventory has mark_type Optional[str] field
+# ---------------------------------------------------------------------------
+
+class TestWorksheetInventoryMarkTypeField:
+    def test_mark_type_field_exists_and_defaults_to_none(self):
+        """WorksheetInventory must have mark_type attribute defaulting to None."""
+        from tableau_migrate.inventory.models import WorksheetInventory
+
+        ws = WorksheetInventory(name="Sheet 1")
+        assert hasattr(ws, "mark_type")
+        assert ws.mark_type is None
+
+    def test_mark_type_can_be_set(self):
+        """WorksheetInventory must accept a string mark_type value."""
+        from tableau_migrate.inventory.models import WorksheetInventory
+
+        ws = WorksheetInventory(name="Sheet 1", mark_type="Bar")
+        assert ws.mark_type == "Bar"
+
+
+# ---------------------------------------------------------------------------
+# 1.3 RED: _extract_worksheets reads <mark class="..."> per worksheet
+# ---------------------------------------------------------------------------
+
+_MARK_TYPE_TWB_XML = b"""\
+<?xml version='1.0' encoding='utf-8' ?>
+<workbook caption='Test' version='21.2'>
+  <datasources>
+    <datasource name='ds1' caption='DS1'>
+      <connection class='textscan' />
+    </datasource>
+  </datasources>
+  <worksheets>
+    <worksheet name='Bar Chart'>
+      <table>
+        <view>
+          <datasource-dependencies datasource='ds1'>
+            <column name='[Sales]' datatype='real' role='measure' />
+          </datasource-dependencies>
+        </view>
+        <style>
+          <mark class='Bar' />
+        </style>
+      </table>
+    </worksheet>
+    <worksheet name='Pie Chart'>
+      <table>
+        <view>
+          <datasource-dependencies datasource='ds1'>
+            <column name='[Sales]' datatype='real' role='measure' />
+          </datasource-dependencies>
+        </view>
+        <style>
+          <mark class='Pie' />
+        </style>
+      </table>
+    </worksheet>
+    <worksheet name='Auto Chart'>
+      <table>
+        <view>
+          <datasource-dependencies datasource='ds1'>
+            <column name='[Sales]' datatype='real' role='measure' />
+          </datasource-dependencies>
+        </view>
+        <style>
+          <mark class='Automatic' />
+        </style>
+      </table>
+    </worksheet>
+    <worksheet name='No Mark'>
+      <table>
+        <view>
+          <datasource-dependencies datasource='ds1'>
+            <column name='[Sales]' datatype='real' role='measure' />
+          </datasource-dependencies>
+        </view>
+      </table>
+    </worksheet>
+    <worksheet name='Empty Mark Class'>
+      <table>
+        <view>
+          <datasource-dependencies datasource='ds1'>
+            <column name='[Sales]' datatype='real' role='measure' />
+          </datasource-dependencies>
+        </view>
+        <style>
+          <mark />
+        </style>
+      </table>
+    </worksheet>
+  </worksheets>
+  <dashboards/>
+</workbook>"""
+
+
+class TestExtractWorksheetMarkType:
+    def test_bar_mark_type_extracted(self):
+        """Worksheet with <mark class='Bar'> must have mark_type='Bar'."""
+        from tableau_migrate.tableau_parser.parser import parse_xml
+        from tableau_migrate.inventory.extractor import extract_inventory
+
+        doc = parse_xml(_MARK_TYPE_TWB_XML, source_path="test.twb")
+        inv = extract_inventory(doc)
+
+        ws = next(w for w in inv.worksheets if w.name == "Bar Chart")
+        assert ws.mark_type == "Bar"
+
+    def test_pie_mark_type_extracted(self):
+        """Worksheet with <mark class='Pie'> must have mark_type='Pie'."""
+        from tableau_migrate.tableau_parser.parser import parse_xml
+        from tableau_migrate.inventory.extractor import extract_inventory
+
+        doc = parse_xml(_MARK_TYPE_TWB_XML, source_path="test.twb")
+        inv = extract_inventory(doc)
+
+        ws = next(w for w in inv.worksheets if w.name == "Pie Chart")
+        assert ws.mark_type == "Pie"
+
+    def test_automatic_mark_type_extracted(self):
+        """Worksheet with <mark class='Automatic'> must have mark_type='Automatic'."""
+        from tableau_migrate.tableau_parser.parser import parse_xml
+        from tableau_migrate.inventory.extractor import extract_inventory
+
+        doc = parse_xml(_MARK_TYPE_TWB_XML, source_path="test.twb")
+        inv = extract_inventory(doc)
+
+        ws = next(w for w in inv.worksheets if w.name == "Auto Chart")
+        assert ws.mark_type == "Automatic"
+
+    def test_missing_mark_element_produces_none(self):
+        """Worksheet with no <mark> element must have mark_type=None."""
+        from tableau_migrate.tableau_parser.parser import parse_xml
+        from tableau_migrate.inventory.extractor import extract_inventory
+
+        doc = parse_xml(_MARK_TYPE_TWB_XML, source_path="test.twb")
+        inv = extract_inventory(doc)
+
+        ws = next(w for w in inv.worksheets if w.name == "No Mark")
+        assert ws.mark_type is None
+
+    def test_mark_without_class_attribute_produces_none(self):
+        """<mark> element without class attribute must yield mark_type=None."""
+        from tableau_migrate.tableau_parser.parser import parse_xml
+        from tableau_migrate.inventory.extractor import extract_inventory
+
+        doc = parse_xml(_MARK_TYPE_TWB_XML, source_path="test.twb")
+        inv = extract_inventory(doc)
+
+        ws = next(w for w in inv.worksheets if w.name == "Empty Mark Class")
+        assert ws.mark_type is None
+
+
+# ---------------------------------------------------------------------------
+# 1.5 RED: HR Attrition fixture has known mark types per worksheet
+# ---------------------------------------------------------------------------
+
+class TestHRFixtureMarkTypes:
+    def test_hr_attrition_bar_worksheets(self):
+        """Attrition by Gender and similar bar worksheets must have mark_type='Bar'."""
+        from tableau_migrate.ingestion.loader import load_workbook
+        from tableau_migrate.inventory.extractor import extract_inventory
+
+        inv = extract_inventory(load_workbook(
+            "tests/fixtures/HR Attrition Analysis.twbx"
+        ))
+        ws_map = {ws.name: ws.mark_type for ws in inv.worksheets}
+
+        assert ws_map.get("Attrition by Gender") == "Bar"
+        assert ws_map.get("No. of employees by Age group") == "Bar"
+        assert ws_map.get("Job role w department") == "Bar"
+
+    def test_hr_attrition_pie_worksheets(self):
+        """Department wise Attrition must have mark_type='Pie'."""
+        from tableau_migrate.ingestion.loader import load_workbook
+        from tableau_migrate.inventory.extractor import extract_inventory
+
+        inv = extract_inventory(load_workbook(
+            "tests/fixtures/HR Attrition Analysis.twbx"
+        ))
+        ws_map = {ws.name: ws.mark_type for ws in inv.worksheets}
+
+        assert ws_map.get("Department wise Attrition") == "Pie"
+
+    def test_hr_attrition_area_worksheet(self):
+        """Income area plot must have mark_type='Area'."""
+        from tableau_migrate.ingestion.loader import load_workbook
+        from tableau_migrate.inventory.extractor import extract_inventory
+
+        inv = extract_inventory(load_workbook(
+            "tests/fixtures/HR Attrition Analysis.twbx"
+        ))
+        ws_map = {ws.name: ws.mark_type for ws in inv.worksheets}
+
+        assert ws_map.get("Income area plot") == "Area"
+
+    def test_hr_attrition_square_worksheet(self):
+        """Job Satisfaction must have mark_type='Square'."""
+        from tableau_migrate.ingestion.loader import load_workbook
+        from tableau_migrate.inventory.extractor import extract_inventory
+
+        inv = extract_inventory(load_workbook(
+            "tests/fixtures/HR Attrition Analysis.twbx"
+        ))
+        ws_map = {ws.name: ws.mark_type for ws in inv.worksheets}
+
+        assert ws_map.get("Job Satisfaction") == "Square"
+
+
 class TestColumnInstanceDerivation:
     def test_column_instance_derivation_enriches_field(self):
         """<column-instance derivation='Avg'> on [Age] must set aggregation on

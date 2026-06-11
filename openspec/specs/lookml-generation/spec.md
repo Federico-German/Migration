@@ -2,15 +2,11 @@
 
 ### Requirement: Generate LookML artifacts for supported objects
 
-The system SHALL generate initial LookML files including a model file, one or more view files, explore definitions, dimensions, measures, date dimension groups, parameter blocks, and bin/tier dimensions for supported semantic objects. When the semantic layer contains `join_relationships`, the model file SHALL include `join:` blocks inside the appropriate explore definition with `relationship:` and `sql_on:` clauses. When a datasource has `custom_sql`, the view SHALL emit a `derived_table` block instead of `sql_table_name`.
+The system SHALL generate initial LookML files including a model file, one or more view files, explore definitions, dimensions, measures, date dimension groups, parameter blocks, bin/tier dimensions, and dashboard files for supported semantic objects. When the semantic layer contains `join_relationships`, the model file SHALL include `join:` blocks inside the appropriate explore definition with `relationship:` and `sql_on:` clauses. When the semantic layer contains `dashboards` with referenced worksheets, the system SHALL generate `.dashboard.lkml` files.
 
 #### Scenario: Data source produces a view file
 - **WHEN** a table-like data source is processed
 - **THEN** a LookML view file is generated under `output/lookml/views/` whose `sql_table_name` references the data source's extracted schema and table name (e.g., `PUBLIC.ORDERS`), falling back to the datasource name only when no table metadata is available
-
-#### Scenario: Custom SQL data source produces a derived_table view
-- **WHEN** a data source with `custom_sql="SELECT * FROM orders WHERE active = 1"` is processed
-- **THEN** the generated view file contains a `derived_table: { sql: SELECT * FROM orders WHERE active = 1 ;; }` block and does NOT contain a `sql_table_name:` line
 
 #### Scenario: Dimension field produces a LookML dimension
 - **WHEN** a field is classified `dimension`
@@ -34,7 +30,7 @@ The system SHALL generate initial LookML files including a model file, one or mo
 
 #### Scenario: Parameter blocks precede dimensions in view output
 - **WHEN** a view contains both parameters and regular fields
-- **THEN** `parameter:` blocks appear after `sql_table_name` (or `derived_table`) and before any `dimension:`, `measure:`, or `dimension_group:` blocks
+- **THEN** `parameter:` blocks appear after `sql_table_name` and before any `dimension:`, `measure:`, or `dimension_group:` blocks
 
 #### Scenario: Parameter-only view omits sql_table_name
 - **WHEN** a view contains only `parameter:` blocks and no regular fields
@@ -68,13 +64,25 @@ The system SHALL generate initial LookML files including a model file, one or mo
 - **WHEN** the semantic layer has no `join_relationships`
 - **THEN** the model file contains simple `explore:` blocks with no `join:` children, identical to current behavior
 
+#### Scenario: Dashboard produces a dashboard LookML file
+- **WHEN** the semantic layer contains a `NormalizedDashboard` with referenced worksheets
+- **THEN** a `.dashboard.lkml` file is generated under `output/lookml/dashboards/`
+
+#### Scenario: Workbook with no dashboards produces no dashboard files
+- **WHEN** the semantic layer has an empty `dashboards` list
+- **THEN** no `dashboards/` directory is created and no `.dashboard.lkml` files are written
+
 ### Requirement: Organize LookML into a project-like structure
 
-The system SHALL write LookML artifacts under a project-like folder structure with `models/` and `views/` subfolders.
+The system SHALL write LookML artifacts under a project-like folder structure with `models/`, `views/`, and `dashboards/` subfolders.
 
 #### Scenario: Output folder structure
-- **WHEN** a migration run completes
-- **THEN** `output/lookml/models/migrated.model.lkml` exists and `output/lookml/views/` contains one `*.view.lkml` per generated view
+- **WHEN** a migration run completes for a workbook with dashboards
+- **THEN** `output/lookml/models/migrated.model.lkml` exists, `output/lookml/views/` contains one `*.view.lkml` per generated view, and `output/lookml/dashboards/` contains one `*.dashboard.lkml` per dashboard
+
+#### Scenario: Output folder structure without dashboards
+- **WHEN** a migration run completes for a workbook with no dashboards
+- **THEN** `output/lookml/models/` and `output/lookml/views/` exist but no `dashboards/` directory is created
 
 #### Scenario: Split datasource views are in the views folder
 - **WHEN** a multi-table datasource is split into 7 views
