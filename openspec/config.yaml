@@ -61,6 +61,11 @@ context: |
           mapped to Looker/LookML constructs (views, dimensions, measures, explores)
 
 rules:
+  global:
+    - CLI and webapp must never diverge in behavior — any feature, fix, or configuration change
+      that affects migration output, pipeline logic, or user-facing results must apply equally
+      to both surfaces; the shared run_pipeline() entry point in pipeline.py is the enforcement
+      point for this invariant
   proposal:
     - Keep proposals concise — focus on what and why, not implementation details
     - Always include a Non-goals section
