@@ -46,6 +46,7 @@ from tableau_migrate.inventory.extractor import (
 )
 from tableau_migrate.inventory.merge import merge_tds_into_workbook
 from tableau_migrate.inventory.models import WorkbookInventory
+from tableau_migrate.lookml.dashboard import render_dashboard
 from tableau_migrate.semantic.graph import build_graph as build_semantic_graph
 from tableau_migrate.semantic.models import NormalizedSemanticLayer
 from tableau_migrate.semantic.normalize import normalize_inventory
@@ -1220,6 +1221,130 @@ def run_generate_phase(state: dict[str, Any]) -> dict[str, Any]:
     )
     model_path = f"{output_dir}/migrated.model.lkml"
     artifacts[model_path] = model_content
+
+    # --- Dashboard generation: baseline + LLM enrichment ---
+    normalized_model_json: str = state.get("normalized_model", "")
+    if normalized_model_json:
+        try:
+            normalized_wb = NormalizedSemanticLayer.model_validate_json(
+                normalized_model_json
+            )
+        except Exception:
+            normalized_wb = None
+
+        if normalized_wb is not None and normalized_wb.dashboards:
+            baseline_dir = Path(output_dir) / "_working" / \
+                "dashboards_baseline"
+            baseline_dir.mkdir(parents=True, exist_ok=True)
+            dashboards_dir = Path(output_dir) / "lookml" / "dashboards"
+            dashboards_dir.mkdir(parents=True, exist_ok=True)
+
+            dashboard_system_prompt = get_system_prompt("generate_dashboard")
+            refinement_count: int = state.get("refinement_count", 0)
+            prior_artifacts: dict[str, str] = state.get(
+                "generated_artifacts", {})
+
+            for db in normalized_wb.dashboards:
+                final_path = str(
+                    dashboards_dir / f"{db.name}.dashboard.lkml"
+                )
+                # Skip re-enrichment on retry if artifact already exists from prior pass
+                if refinement_count > 0 and final_path in prior_artifacts:
+                    logger.debug(
+                        "dashboard='%s' — skipping re-enrichment on retry "
+                        "(artifact preserved from first pass)",
+                        db.name,
+                    )
+                    artifacts[final_path] = prior_artifacts[final_path]
+                    continue
+
+                # 1. Deterministic baseline
+                db_artifact = render_dashboard(
+                    db,
+                    list(normalized_wb.worksheets),
+                    list(normalized_wb.datasources),
+                )
+                baseline_content = db_artifact.content
+
+                # 2. Write baseline to _working/ (not in generated_artifacts)
+                baseline_path = baseline_dir / f"{db.name}.dashboard.lkml"
+                baseline_path.write_text(baseline_content, encoding="utf-8")
+                logger.debug(
+                    "dashboard='%s' — baseline written to %s",
+                    db.name, baseline_path,
+                )
+
+                # 3. LLM enrichment via ReAct loop
+                db_user_msg = (
+                    f"Enrich the dashboard LookML for dashboard '{db.name}'.\n\n"
+                    f"REQUIRED ACTION: Call write_lookml_file with:\n"
+                    f"  path = \"{final_path}\"\n"
+                    f"  content = <the enriched dashboard LookML>\n\n"
+                    f"Baseline dashboard content:\n{baseline_content}\n\n"
+                    f"Semantic model context (views and fields):\n"
+                    + json.dumps(
+                        {"views": views[:5]},  # trim to avoid token overflow
+                        indent=2, default=str,
+                    )
+                )
+
+                logger.debug(
+                    "dashboard='%s' — entering enrichment ReAct loop", db.name
+                )
+                try:
+                    db_react_result = _run_react_loop(
+                        llm=llm,
+                        tools=get_generate_tools(artifacts),
+                        system_prompt=dashboard_system_prompt,
+                        user_message=db_user_msg,
+                        max_iterations=6,
+                        logger=run_logger,
+                        phase="generate",
+                        context=db.name,
+                    )
+                    enrichment_succeeded = final_path in artifacts
+                    logger.debug(
+                        "dashboard='%s' — enrichment done (enriched=%s)",
+                        db.name, enrichment_succeeded,
+                    )
+                except Exception as exc:
+                    logger.warning(
+                        "dashboard='%s' — enrichment failed (%s), using baseline",
+                        db.name, exc,
+                    )
+                    db_react_result = {
+                        "reasoning_texts": [f"Enrichment failed: {exc}"],
+                        "token_usage": {"input_tokens": 0, "output_tokens": 0, "total_tokens": 0},
+                        "iterations": 0,
+                    }
+                    enrichment_succeeded = False
+
+                # 4. Fallback to baseline if LLM wrote nothing
+                if not enrichment_succeeded:
+                    artifacts[final_path] = baseline_content
+                    write_lookml_file(final_path, baseline_content)
+                    logger.debug(
+                        "dashboard='%s' — fell back to baseline", db.name
+                    )
+
+                # 5. Append reasoning record
+                db_reasoning = db_react_result.get("reasoning_texts", [])
+                db_chain = db_reasoning or [
+                    f"Dashboard enrichment for '{db.name}'.",
+                ]
+                if db_artifact.warnings:
+                    db_chain.append(
+                        "Renderer warnings: " + "; ".join(db_artifact.warnings)
+                    )
+                db_record = create_reasoning_record(
+                    phase="generate",
+                    decision=f"dashboard LookML generation for '{db.name}'",
+                    reasoning_chain=db_chain,
+                    alternatives_considered=[],
+                    confidence=0.80,
+                    token_usage=db_react_result["token_usage"],
+                )
+                reasoning_log.append(dict(db_record))
 
     duration_ms = int((time.perf_counter() - t0) * 1000)
     if run_logger:

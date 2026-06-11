@@ -269,3 +269,32 @@ def test_reports_never_contain_sensitive_values(tmp_path, secret):
         assert secret not in content, (
             f"Secret {secret!r} found in {report_file.name}"
         )
+
+
+# ---------------------------------------------------------------------------
+# 4.3  Migration report counts dashboard artifacts
+# ---------------------------------------------------------------------------
+
+@pytest.mark.unit
+def test_migration_report_counts_dashboard_artifacts(tmp_path):
+    """4.3 Migration report includes dashboard count when dashboards are generated."""
+    from tableau_migrate.reporting.writers import MigrationRunResult, write_run_artifacts
+
+    run_result = MigrationRunResult(
+        output_dir=tmp_path,
+        field_mappings=[],
+        lkml_artifacts={
+            "views/sales.view.lkml": "view: sales {}",
+            "lookml/dashboards/sales_overview.dashboard.lkml": "- dashboard: sales_overview\n",
+            "lookml/dashboards/ops_metrics.dashboard.lkml": "- dashboard: ops_metrics\n",
+        },
+    )
+    write_run_artifacts(run_result)
+
+    report_content = (tmp_path / "reports" / "migration_report.md").read_text()
+    assert "dashboard" in report_content.lower(), (
+        "Migration report must mention dashboards"
+    )
+    assert "2" in report_content, (
+        "Migration report must include the count of 2 dashboards"
+    )

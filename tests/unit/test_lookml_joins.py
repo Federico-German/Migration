@@ -42,13 +42,13 @@ def _make_normalized_layer(
 
 
 class TestRenderModelWithJoins:
-    """5.1 RED: _render_model() with join_relationships produces join blocks."""
+    """5.1 RED: render_model() with join_relationships produces join blocks."""
 
     def test_renders_join_block_for_relationship(self):
-        from tableau_migrate.lookml.writer import _render_model
+        from tableau_migrate.lookml.renderer import render_model
 
         rels = [_make_join_rel("opportunities", "account")]
-        content = _render_model(
+        content = render_model(
             "test_model",
             ["opportunities", "account"],
             join_relationships=rels,
@@ -56,10 +56,10 @@ class TestRenderModelWithJoins:
         assert "join: account {" in content
 
     def test_join_block_has_relationship_field(self):
-        from tableau_migrate.lookml.writer import _render_model
+        from tableau_migrate.lookml.renderer import render_model
 
         rels = [_make_join_rel("opportunities", "account")]
-        content = _render_model(
+        content = render_model(
             "test_model",
             ["opportunities", "account"],
             join_relationships=rels,
@@ -67,13 +67,13 @@ class TestRenderModelWithJoins:
         assert "relationship: many_to_one" in content
 
     def test_join_block_has_sql_on(self):
-        from tableau_migrate.lookml.writer import _render_model
+        from tableau_migrate.lookml.renderer import render_model
 
         rels = [_make_join_rel(
             "opportunities", "account",
             sql_on="${opportunities.account_id} = ${account.id}",
         )]
-        content = _render_model(
+        content = render_model(
             "test_model",
             ["opportunities", "account"],
             join_relationships=rels,
@@ -82,10 +82,10 @@ class TestRenderModelWithJoins:
         assert "${opportunities.account_id} = ${account.id}" in content
 
     def test_join_inside_correct_explore(self):
-        from tableau_migrate.lookml.writer import _render_model
+        from tableau_migrate.lookml.renderer import render_model
 
         rels = [_make_join_rel("opportunities", "account")]
-        content = _render_model(
+        content = render_model(
             "test_model",
             ["opportunities", "account"],
             join_relationships=rels,
@@ -95,9 +95,9 @@ class TestRenderModelWithJoins:
         assert join_idx > opp_explore_idx
 
     def test_no_join_rels_renders_plain_explore(self):
-        from tableau_migrate.lookml.writer import _render_model
+        from tableau_migrate.lookml.renderer import render_model
 
-        content = _render_model(
+        content = render_model(
             "test_model",
             ["orders"],
             join_relationships=[],
@@ -106,13 +106,13 @@ class TestRenderModelWithJoins:
         assert "join:" not in content
 
     def test_multiple_joins_all_rendered(self):
-        from tableau_migrate.lookml.writer import _render_model
+        from tableau_migrate.lookml.renderer import render_model
 
         rels = [
             _make_join_rel("opportunities", "account"),
             _make_join_rel("opportunities", "owned_by"),
         ]
-        content = _render_model(
+        content = render_model(
             "test_model",
             ["opportunities", "account", "owned_by"],
             join_relationships=rels,
@@ -122,48 +122,60 @@ class TestRenderModelWithJoins:
 
 
 class TestWriteLookmlProjectMultipleViews:
-    """5.3 RED: write_lookml_project() produces multiple view files for multi-table layer."""
+    """5.3: render_view + render_model produce multiple view files for multi-table layer."""
 
     def test_writes_one_view_file_per_datasource(self):
-        from tableau_migrate.lookml.writer import write_lookml_project
+        from tableau_migrate.lookml.renderer import render_view
 
         layer = _make_normalized_layer(
             ["opportunities", "account"],
             [_make_join_rel("opportunities", "account")],
         )
         with tempfile.TemporaryDirectory() as tmpdir:
-            write_lookml_project(layer, Path(tmpdir))
             views_dir = Path(tmpdir) / "lookml" / "views"
+            views_dir.mkdir(parents=True, exist_ok=True)
+            for ds in layer.datasources:
+                artifact = render_view(ds)
+                (views_dir /
+                 f"{ds.name}.view.lkml").write_text(artifact.content)
             view_files = list(views_dir.glob("*.view.lkml"))
             assert len(view_files) == 2
 
     def test_view_file_names_match_datasource_names(self):
-        from tableau_migrate.lookml.writer import write_lookml_project
+        from tableau_migrate.lookml.renderer import render_view
 
         layer = _make_normalized_layer(
             ["opportunities", "account"],
             [],
         )
         with tempfile.TemporaryDirectory() as tmpdir:
-            write_lookml_project(layer, Path(tmpdir))
             views_dir = Path(tmpdir) / "lookml" / "views"
+            views_dir.mkdir(parents=True, exist_ok=True)
+            for ds in layer.datasources:
+                artifact = render_view(ds)
+                (views_dir /
+                 f"{ds.name}.view.lkml").write_text(artifact.content)
             names = {f.stem.replace(".view", "") for f in views_dir.iterdir()}
             assert "opportunities" in names
             assert "account" in names
 
     def test_model_file_includes_join_block(self):
-        from tableau_migrate.lookml.writer import write_lookml_project
+        from tableau_migrate.lookml.renderer import render_model
 
         layer = _make_normalized_layer(
             ["opportunities", "account"],
             [_make_join_rel("opportunities", "account")],
         )
         with tempfile.TemporaryDirectory() as tmpdir:
-            write_lookml_project(layer, Path(tmpdir))
-            model_file = (
-                Path(tmpdir) / "lookml" / "models" / "migrated.model.lkml"
+            models_dir = Path(tmpdir) / "lookml" / "models"
+            models_dir.mkdir(parents=True, exist_ok=True)
+            view_names = [ds.name for ds in layer.datasources]
+            content = render_model(
+                layer.name,
+                view_names,
+                join_relationships=list(layer.join_relationships),
             )
-            content = model_file.read_text()
+            (models_dir / "migrated.model.lkml").write_text(content)
             assert "join: account {" in content
 
 

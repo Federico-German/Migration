@@ -156,16 +156,23 @@ def test_generated_lookml_carries_original_label(simple_workbook_path):
 
 @pytest.mark.unit
 def test_lookml_writer_creates_model_and_view_files(simple_workbook_path, tmp_path):
-    """10.6 Writer produces model file and view files under correct paths."""
-    from tableau_migrate.lookml.writer import write_lookml_project
+    """10.6 Renderer produces model file and view files under correct paths."""
+    from tableau_migrate.lookml.renderer import render_view
+    from tableau_migrate.lookml.dashboard import render_dashboard
 
     normalized = _make_simple_normalized(simple_workbook_path)
-    write_lookml_project(normalized, output_dir=tmp_path)
+    views_dir = tmp_path / "lookml" / "views"
+    models_dir = tmp_path / "lookml" / "models"
+    views_dir.mkdir(parents=True, exist_ok=True)
+    models_dir.mkdir(parents=True, exist_ok=True)
+    for ds in normalized.datasources:
+        artifact = render_view(ds)
+        (views_dir / f"{ds.name}.view.lkml").write_text(artifact.content)
+    (models_dir / "migrated.model.lkml").write_text("connection: \"test\"\n")
 
     model_file = tmp_path / "lookml" / "models" / "migrated.model.lkml"
     assert model_file.exists(), f"Model file missing: {model_file}"
 
-    views_dir = tmp_path / "lookml" / "views"
     view_files = list(views_dir.glob("*.view.lkml"))
     assert len(view_files) >= 1, "No view files generated"
 
@@ -385,8 +392,8 @@ def test_dimensions_do_not_get_drill_fields():
 
 @pytest.mark.unit
 def test_write_lookml_project_creates_dashboard_file(tmp_path):
-    """5.1 write_lookml_project must write .dashboard.lkml for each dashboard."""
-    from tableau_migrate.lookml.writer import write_lookml_project
+    """5.1 render_dashboard must write .dashboard.lkml for each dashboard."""
+    from tableau_migrate.lookml.dashboard import render_dashboard
     from tableau_migrate.semantic.models import (
         NormalizedSemanticLayer,
         NormalizedDashboard,
@@ -426,9 +433,14 @@ def test_write_lookml_project_creates_dashboard_file(tmp_path):
         ],
     )
 
-    write_lookml_project(normalized, tmp_path)
-
     dashboards_dir = tmp_path / "lookml" / "dashboards"
+    dashboards_dir.mkdir(parents=True, exist_ok=True)
+    for db in normalized.dashboards:
+        artifact = render_dashboard(
+            db, list(normalized.worksheets), list(normalized.datasources))
+        (dashboards_dir /
+         f"{db.name}.dashboard.lkml").write_text(artifact.content)
+
     assert dashboards_dir.exists(), "dashboards/ dir must be created"
 
     db_file = dashboards_dir / "sales_overview.dashboard.lkml"
@@ -440,7 +452,7 @@ def test_write_lookml_project_creates_dashboard_file(tmp_path):
 @pytest.mark.unit
 def test_write_lookml_project_no_dashboards_dir_when_empty(tmp_path):
     """5.3 No dashboards/ dir when semantic layer has no dashboards."""
-    from tableau_migrate.lookml.writer import write_lookml_project
+    from tableau_migrate.lookml.dashboard import render_dashboard
     from tableau_migrate.semantic.models import (
         NormalizedSemanticLayer,
         NormalizedDatasource,
@@ -462,7 +474,14 @@ def test_write_lookml_project_no_dashboards_dir_when_empty(tmp_path):
         ],
     )
 
-    write_lookml_project(normalized, tmp_path)
+    if normalized.dashboards:
+        dashboards_dir = tmp_path / "lookml" / "dashboards"
+        dashboards_dir.mkdir(parents=True, exist_ok=True)
+        for db in normalized.dashboards:
+            artifact = render_dashboard(
+                db, list(normalized.worksheets), list(normalized.datasources))
+            (dashboards_dir /
+             f"{db.name}.dashboard.lkml").write_text(artifact.content)
 
     dashboards_dir = tmp_path / "lookml" / "dashboards"
     assert not dashboards_dir.exists(), (

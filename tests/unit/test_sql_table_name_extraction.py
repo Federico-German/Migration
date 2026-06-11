@@ -375,17 +375,17 @@ class TestBaselineSqlTableName:
 
 
 # ---------------------------------------------------------------------------
-# 6.1  Integration: write_lookml_project produces correct sql_table_name
+# 6.1  Integration: render_view produces correct sql_table_name
 # ---------------------------------------------------------------------------
 
 @pytest.mark.unit
 def test_write_lookml_project_uses_extracted_sql_table_name(tmp_path):
-    """6.1 write_lookml_project uses db_schema/table metadata for sql_table_name."""
+    """6.1 render_view uses db_schema/table metadata for sql_table_name."""
     from tableau_migrate.inventory.models import (
         DatasourceInventory, WorkbookInventory,
     )
     from tableau_migrate.semantic.normalize import normalize_inventory
-    from tableau_migrate.lookml.writer import write_lookml_project
+    from tableau_migrate.lookml.renderer import render_view
 
     ds = DatasourceInventory(
         name="orders", caption="Orders",
@@ -394,9 +394,14 @@ def test_write_lookml_project_uses_extracted_sql_table_name(tmp_path):
     )
     inv = WorkbookInventory(workbook_name="TestWorkbook", datasources=[ds])
     normalized = normalize_inventory(inv)
-    write_lookml_project(normalized, output_dir=tmp_path)
 
     views_dir = tmp_path / "lookml" / "views"
+    views_dir.mkdir(parents=True, exist_ok=True)
+    for normalized_ds in normalized.datasources:
+        artifact = render_view(normalized_ds)
+        (views_dir /
+         f"{normalized_ds.name}.view.lkml").write_text(artifact.content)
+
     view_files = list(views_dir.glob("*.view.lkml"))
     assert len(view_files) >= 1
 

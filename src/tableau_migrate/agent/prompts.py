@@ -357,15 +357,17 @@ A `.dashboard.lkml` file uses YAML-like syntax:
     name: element_name
     model: migrated
     explore: view_name
-    type: looker_bar
+    type: looker_column
     fields: [view.dim, view.measure]
     note: "Brief description of this chart."
 ```
 
 ## Rules
 
-- Preserve all structural elements exactly: `name`, `model`, `explore`,
-  `type`, `fields`. Do NOT change these.
+- Preserve structural identity elements exactly: `name`, `model`, `explore`,
+  `fields`. Do NOT change these.
+- You MAY correct `type` if the baseline value is not a valid Looker dashboard
+  visualization type (refer to the LookML reference for valid types).
 - Only enrich descriptive fields: `title`, `description`, `note`, `listen`.
 - Do not add fictional fields or references. Keep field lists unchanged.
 - Use business language, not technical jargon.

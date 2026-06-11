@@ -24,11 +24,15 @@ class TestSalesforceE2E:
     """6.1 RED: salesforce produces multiple view files + model with join blocks."""
 
     def test_produces_multiple_view_files(self, salesforce_normalized):
-        from tableau_migrate.lookml.writer import write_lookml_project
+        from tableau_migrate.lookml.renderer import render_view
 
         with tempfile.TemporaryDirectory() as tmpdir:
-            write_lookml_project(salesforce_normalized, Path(tmpdir))
             views_dir = Path(tmpdir) / "lookml" / "views"
+            views_dir.mkdir(parents=True, exist_ok=True)
+            for ds in salesforce_normalized.datasources:
+                artifact = render_view(ds)
+                (views_dir /
+                 f"{ds.name}.view.lkml").write_text(artifact.content)
             view_files = list(views_dir.glob("*.view.lkml"))
             assert len(view_files) >= 7, (
                 f"Expected ≥7 view files, got {len(view_files)}: "
@@ -36,28 +40,33 @@ class TestSalesforceE2E:
             )
 
     def test_model_file_contains_join_blocks(self, salesforce_normalized):
-        from tableau_migrate.lookml.writer import write_lookml_project
+        from tableau_migrate.lookml.renderer import render_model
 
         with tempfile.TemporaryDirectory() as tmpdir:
-            write_lookml_project(salesforce_normalized, Path(tmpdir))
-            model_file = (
-                Path(tmpdir) / "lookml" / "models" / "migrated.model.lkml"
+            models_dir = Path(tmpdir) / "lookml" / "models"
+            models_dir.mkdir(parents=True, exist_ok=True)
+            view_names = [ds.name for ds in salesforce_normalized.datasources]
+            content = render_model(
+                salesforce_normalized.name,
+                view_names,
+                join_relationships=list(
+                    salesforce_normalized.join_relationships),
             )
-            content = model_file.read_text()
+            (models_dir / "migrated.model.lkml").write_text(content)
             assert "join:" in content, (
                 "Model file missing join: blocks"
             )
 
     def test_model_file_has_sql_on_blocks(self, salesforce_normalized):
-        from tableau_migrate.lookml.writer import write_lookml_project
+        from tableau_migrate.lookml.renderer import render_model
 
-        with tempfile.TemporaryDirectory() as tmpdir:
-            write_lookml_project(salesforce_normalized, Path(tmpdir))
-            model_file = (
-                Path(tmpdir) / "lookml" / "models" / "migrated.model.lkml"
-            )
-            content = model_file.read_text()
-            assert "sql_on:" in content
+        view_names = [ds.name for ds in salesforce_normalized.datasources]
+        content = render_model(
+            salesforce_normalized.name,
+            view_names,
+            join_relationships=list(salesforce_normalized.join_relationships),
+        )
+        assert "sql_on:" in content
 
     def test_join_relationships_non_empty(self, salesforce_normalized):
         assert len(salesforce_normalized.join_relationships) >= 6
@@ -107,11 +116,15 @@ class TestSingleTableRegressions:
     def test_single_table_write_produces_one_view_per_ds(
         self, single_table_normalized
     ):
-        from tableau_migrate.lookml.writer import write_lookml_project
+        from tableau_migrate.lookml.renderer import render_view
 
         with tempfile.TemporaryDirectory() as tmpdir:
-            write_lookml_project(single_table_normalized, Path(tmpdir))
             views_dir = Path(tmpdir) / "lookml" / "views"
+            views_dir.mkdir(parents=True, exist_ok=True)
+            for ds in single_table_normalized.datasources:
+                artifact = render_view(ds)
+                (views_dir /
+                 f"{ds.name}.view.lkml").write_text(artifact.content)
             view_files = list(views_dir.glob("*.view.lkml"))
             n_ds = len(single_table_normalized.datasources)
             assert len(view_files) == n_ds, (
@@ -121,14 +134,15 @@ class TestSingleTableRegressions:
     def test_single_table_model_has_no_join_blocks(
         self, single_table_normalized
     ):
-        from tableau_migrate.lookml.writer import write_lookml_project
+        from tableau_migrate.lookml.renderer import render_model
 
-        with tempfile.TemporaryDirectory() as tmpdir:
-            write_lookml_project(single_table_normalized, Path(tmpdir))
-            model_file = (
-                Path(tmpdir) / "lookml" / "models" / "migrated.model.lkml"
-            )
-            content = model_file.read_text()
-            assert "join:" not in content, (
-                "Single-table model should not have join blocks"
-            )
+        view_names = [ds.name for ds in single_table_normalized.datasources]
+        content = render_model(
+            single_table_normalized.name,
+            view_names,
+            join_relationships=list(
+                single_table_normalized.join_relationships),
+        )
+        assert "join:" not in content, (
+            "Single-table model should not have join blocks"
+        )

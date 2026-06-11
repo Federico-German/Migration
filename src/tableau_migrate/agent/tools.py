@@ -141,6 +141,14 @@ def validate_lookml_syntax(content: str) -> dict[str, Any]:
         "location", "distance", "duration",
         "sum", "count", "count_distinct", "average", "min", "max",
         "median", "percentile", "list", "percent_of_total", "running_total",
+        # Dashboard element visualization types
+        "looker_column", "looker_bar", "looker_line", "looker_area",
+        "looker_pie", "looker_scatter", "looker_grid", "looker_map",
+        "looker_geo_choropleth", "looker_funnel", "looker_waterfall",
+        "looker_boxplot", "looker_timeline", "looker_single_record",
+        "looker_google_map", "single_value", "text", "button", "table",
+        # Dashboard filter types
+        "date_filter", "field_filter", "string_filter", "number_filter",
     }
     type_pattern = re.compile(r"type:\s*(\w+)")
     invalid_types = [

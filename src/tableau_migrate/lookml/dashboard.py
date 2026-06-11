@@ -18,15 +18,15 @@ _MARK_TYPE_MAP: Dict[str, str] = {
     "pie": "looker_pie",
     "square": "looker_grid",
     "circle": "looker_scatter",
-    "text": "looker_single_value",
-    "map": "looker_geo",
-    "polygon": "looker_geo",
+    "text": "single_value",
+    "map": "looker_map",
+    "polygon": "looker_map",
     "shape": "looker_scatter",
-    "gantt bar": "looker_bar",
-    "ganttbar": "looker_bar",
+    "gantt bar": "looker_column",
+    "ganttbar": "looker_column",
 }
 
-_FALLBACK_VIZ_TYPE = "looker_bar"
+_FALLBACK_VIZ_TYPE = "looker_column"
 
 
 def map_mark_type(

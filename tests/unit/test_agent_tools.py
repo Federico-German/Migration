@@ -146,6 +146,108 @@ class TestCheckFieldReferences:
         assert result["valid"] is True
 
 
+class TestValidateLookmlSyntaxDashboardTypes:
+    """Dashboard visualization types must be recognized as valid by the validator."""
+
+    def test_looker_bar_in_dashboard_passes(self):
+        content = (
+            "- dashboard: sales\n"
+            "  title: \"Sales\"\n"
+            "  layout: newspaper\n"
+            "  elements:\n"
+            "  - title: \"Revenue\"\n"
+            "    name: revenue\n"
+            "    model: migrated\n"
+            "    explore: orders\n"
+            "    type: looker_bar\n"
+        )
+        result = validate_lookml_syntax(content)
+        assert result["valid"] is True, result["errors"]
+
+    def test_single_value_in_dashboard_passes(self):
+        content = (
+            "- dashboard: kpis\n"
+            "  title: \"KPIs\"\n"
+            "  layout: newspaper\n"
+            "  elements:\n"
+            "  - title: \"Total\"\n"
+            "    name: total\n"
+            "    model: migrated\n"
+            "    explore: orders\n"
+            "    type: single_value\n"
+        )
+        result = validate_lookml_syntax(content)
+        assert result["valid"] is True, result["errors"]
+
+    def test_looker_map_in_dashboard_passes(self):
+        content = (
+            "- dashboard: geo\n"
+            "  title: \"Geo\"\n"
+            "  layout: newspaper\n"
+            "  elements:\n"
+            "  - title: \"Map\"\n"
+            "    name: map_tile\n"
+            "    model: migrated\n"
+            "    explore: orders\n"
+            "    type: looker_map\n"
+        )
+        result = validate_lookml_syntax(content)
+        assert result["valid"] is True, result["errors"]
+
+    def test_unknown_viz_type_fails(self):
+        content = (
+            "- dashboard: bad\n"
+            "  title: \"Bad\"\n"
+            "  layout: newspaper\n"
+            "  elements:\n"
+            "  - title: \"Bad chart\"\n"
+            "    name: bad_chart\n"
+            "    model: migrated\n"
+            "    explore: orders\n"
+            "    type: looker_invalid_viz\n"
+        )
+        result = validate_lookml_syntax(content)
+        assert result["valid"] is False
+        assert any("looker_invalid_viz" in e for e in result["errors"])
+
+    def test_date_filter_in_dashboard_filter_block_passes(self):
+        content = (
+            "- dashboard: executive_overview\n"
+            "  title: \"Executive Overview\"\n"
+            "  layout: newspaper\n"
+            "  elements:\n"
+            "  - title: \"KPIs\"\n"
+            "    name: kpis\n"
+            "    model: migrated\n"
+            "    explore: orders\n"
+            "    type: single_value\n"
+            "  filters:\n"
+            "  - name: order_date_filter\n"
+            "    title: \"Order Date\"\n"
+            "    type: date_filter\n"
+            "    default_value: \"90 days\"\n"
+            "    explore: orders\n"
+            "    field: orders.created_date\n"
+        )
+        result = validate_lookml_syntax(content)
+        assert result["valid"] is True, result["errors"]
+
+    def test_field_filter_in_dashboard_filter_block_passes(self):
+        content = (
+            "- dashboard: regional\n"
+            "  title: \"Regional\"\n"
+            "  layout: newspaper\n"
+            "  filters:\n"
+            "  - name: region_filter\n"
+            "    title: \"Region\"\n"
+            "    type: field_filter\n"
+            "    explore: orders\n"
+            "    field: users.region\n"
+        )
+        result = validate_lookml_syntax(content)
+        assert result["valid"] is True, result["errors"]
+
+
 class TestTableauKeywordInSqlBlock:
     """BUG-018: Detect Tableau-specific keywords (ELSEIF) in sql: blocks."""
 

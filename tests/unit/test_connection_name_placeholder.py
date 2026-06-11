@@ -26,10 +26,10 @@ def test_render_model_content_uses_placeholder_connection():
 
 @pytest.mark.unit
 def test_writer_render_model_uses_placeholder():
-    """The writer's _render_model must emit a placeholder connection."""
-    from tableau_migrate.lookml.writer import _render_model
+    """render_model must emit a placeholder connection."""
+    from tableau_migrate.lookml.renderer import render_model
 
-    content = _render_model("my_workbook", ["orders"])
+    content = render_model("my_workbook", ["orders"])
 
     assert "YOUR_CONNECTION_NAME" in content
     assert "my_workbook" not in content

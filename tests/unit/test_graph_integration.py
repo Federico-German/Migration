@@ -76,6 +76,10 @@ def _make_mock_llm_for_graph(tmp_path):
         _ai_msg(),
         write_msg,
         _ai_msg(),
+        # extra responses for dashboard enrichment ReAct loop(s)
+        _ai_msg(),
+        _ai_msg(),
+        _ai_msg(),
     ]
     main_llm.with_structured_output.return_value = structured_llm
     main_llm.bind_tools.return_value = main_llm
@@ -222,6 +226,12 @@ class TestValidationFeedbackLoop:
             bad_msg,
             _ai_msg(),
             good_msg,
+            _ai_msg(),
+            # extra responses for dashboard enrichment ReAct loop(s)
+            _ai_msg(),
+            _ai_msg(),
+            _ai_msg(),
+            _ai_msg(),
             _ai_msg(),
         ]
         main_llm.with_structured_output.return_value = structured_llm

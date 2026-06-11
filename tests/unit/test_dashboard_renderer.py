@@ -46,29 +46,29 @@ class TestMapMarkType:
         assert viz_type == "looker_scatter"
         assert comment is None
 
-    def test_text_maps_to_looker_single_value(self):
+    def test_text_maps_to_single_value(self):
         from tableau_migrate.lookml.dashboard import map_mark_type
         viz_type, comment = map_mark_type("Text")
-        assert viz_type == "looker_single_value"
+        assert viz_type == "single_value"
         assert comment is None
 
-    def test_map_maps_to_looker_geo(self):
+    def test_map_maps_to_looker_map(self):
         from tableau_migrate.lookml.dashboard import map_mark_type
         viz_type, comment = map_mark_type("Map")
-        assert viz_type == "looker_geo"
+        assert viz_type == "looker_map"
         assert comment is None
 
-    def test_automatic_falls_back_to_looker_bar_with_comment(self):
+    def test_automatic_falls_back_to_looker_column_with_comment(self):
         from tableau_migrate.lookml.dashboard import map_mark_type
         viz_type, comment = map_mark_type("Automatic")
-        assert viz_type == "looker_bar"
+        assert viz_type == "looker_column"
         assert comment is not None
         assert "Automatic" in comment
 
-    def test_none_falls_back_to_looker_bar_with_comment(self):
+    def test_none_falls_back_to_looker_column_with_comment(self):
         from tableau_migrate.lookml.dashboard import map_mark_type
         viz_type, comment = map_mark_type(None)
-        assert viz_type == "looker_bar"
+        assert viz_type == "looker_column"
         assert comment is not None
 
     def test_mapping_is_case_insensitive(self):
@@ -78,15 +78,15 @@ class TestMapMarkType:
         viz_type, _ = map_mark_type("PIE")
         assert viz_type == "looker_pie"
 
-    def test_unknown_mark_falls_back_to_looker_bar_with_comment(self):
+    def test_unknown_mark_falls_back_to_looker_column_with_comment(self):
         from tableau_migrate.lookml.dashboard import map_mark_type
         viz_type, comment = map_mark_type("Gantt Bar")
-        assert viz_type == "looker_bar"
+        assert viz_type == "looker_column"
 
-    def test_polygon_maps_to_looker_geo(self):
+    def test_polygon_maps_to_looker_map(self):
         from tableau_migrate.lookml.dashboard import map_mark_type
         viz_type, _ = map_mark_type("Polygon")
-        assert viz_type == "looker_geo"
+        assert viz_type == "looker_map"
 
     def test_shape_maps_to_looker_scatter(self):
         from tableau_migrate.lookml.dashboard import map_mark_type

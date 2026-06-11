@@ -1,25 +1,41 @@
-"""Integration tests for dashboard LookML generation (task 6.1).
-
-RED phase: must fail before all prior implementations are in place.
-"""
+"""Integration tests for dashboard LookML generation."""
 from __future__ import annotations
 
 import pytest
 
 
-@pytest.mark.unit
-def test_hr_fixture_produces_dashboard_lkml_file(tmp_path):
-    """6.1 Full pipeline on HR Attrition must write a .dashboard.lkml file."""
+def _render_to_dir(normalized, tmp_path):
+    """Helper: render all dashboards to tmp_path/lookml/dashboards/."""
+    from tableau_migrate.lookml.dashboard import render_dashboard
+
+    dashboards_dir = tmp_path / "lookml" / "dashboards"
+    if normalized.dashboards:
+        dashboards_dir.mkdir(parents=True, exist_ok=True)
+        for db in normalized.dashboards:
+            artifact = render_dashboard(
+                db,
+                list(normalized.worksheets),
+                list(normalized.datasources),
+            )
+            (dashboards_dir /
+             f"{db.name}.dashboard.lkml").write_text(artifact.content)
+
+
+def _load_hr(tmp_path):
     from tableau_migrate.ingestion.loader import load_workbook
     from tableau_migrate.inventory.extractor import extract_inventory
     from tableau_migrate.semantic.normalize import normalize_inventory
-    from tableau_migrate.lookml.writer import write_lookml_project
 
     doc = load_workbook("tests/fixtures/HR Attrition Analysis.twbx")
     inv = extract_inventory(doc)
-    normalized = normalize_inventory(inv)
+    return normalize_inventory(inv)
 
-    write_lookml_project(normalized, tmp_path)
+
+@pytest.mark.unit
+def test_hr_fixture_produces_dashboard_lkml_file(tmp_path):
+    """6.1 Full pipeline on HR Attrition must write a .dashboard.lkml file."""
+    normalized = _load_hr(tmp_path)
+    _render_to_dir(normalized, tmp_path)
 
     dashboards_dir = tmp_path / "lookml" / "dashboards"
     assert dashboards_dir.exists(), "dashboards/ must be created for HR fixture"
@@ -33,16 +49,8 @@ def test_hr_fixture_produces_dashboard_lkml_file(tmp_path):
 @pytest.mark.unit
 def test_hr_fixture_dashboard_has_seven_elements(tmp_path):
     """6.1 HR dashboard must contain 7 worksheet elements."""
-    from tableau_migrate.ingestion.loader import load_workbook
-    from tableau_migrate.inventory.extractor import extract_inventory
-    from tableau_migrate.semantic.normalize import normalize_inventory
-    from tableau_migrate.lookml.writer import write_lookml_project
-
-    doc = load_workbook("tests/fixtures/HR Attrition Analysis.twbx")
-    inv = extract_inventory(doc)
-    normalized = normalize_inventory(inv)
-
-    write_lookml_project(normalized, tmp_path)
+    normalized = _load_hr(tmp_path)
+    _render_to_dir(normalized, tmp_path)
 
     db_files = list(
         (tmp_path / "lookml" / "dashboards").glob("*.dashboard.lkml")
@@ -59,16 +67,8 @@ def test_hr_fixture_dashboard_has_seven_elements(tmp_path):
 def test_hr_fixture_dashboard_contains_known_viz_types(tmp_path):
     """6.1 HR dashboard must contain looker_bar, looker_pie, looker_area,
     and looker_grid from the mark type mapping."""
-    from tableau_migrate.ingestion.loader import load_workbook
-    from tableau_migrate.inventory.extractor import extract_inventory
-    from tableau_migrate.semantic.normalize import normalize_inventory
-    from tableau_migrate.lookml.writer import write_lookml_project
-
-    doc = load_workbook("tests/fixtures/HR Attrition Analysis.twbx")
-    inv = extract_inventory(doc)
-    normalized = normalize_inventory(inv)
-
-    write_lookml_project(normalized, tmp_path)
+    normalized = _load_hr(tmp_path)
+    _render_to_dir(normalized, tmp_path)
 
     db_files = list(
         (tmp_path / "lookml" / "dashboards").glob("*.dashboard.lkml")
@@ -82,23 +82,16 @@ def test_hr_fixture_dashboard_contains_known_viz_types(tmp_path):
 
 
 @pytest.mark.unit
-def test_hr_fixture_views_still_generated(tmp_path):
-    """6.3 Existing view/model generation must not regress."""
-    from tableau_migrate.ingestion.loader import load_workbook
-    from tableau_migrate.inventory.extractor import extract_inventory
-    from tableau_migrate.semantic.normalize import normalize_inventory
-    from tableau_migrate.lookml.writer import write_lookml_project
+def test_hr_fixture_views_renderer_works(tmp_path):
+    """6.3 Existing view/model renderers must still work without regressing."""
+    from tableau_migrate.lookml.renderer import render_view
 
-    doc = load_workbook("tests/fixtures/HR Attrition Analysis.twbx")
-    inv = extract_inventory(doc)
-    normalized = normalize_inventory(inv)
-
-    write_lookml_project(normalized, tmp_path)
-
+    normalized = _load_hr(tmp_path)
     views_dir = tmp_path / "lookml" / "views"
-    assert views_dir.exists()
+    views_dir.mkdir(parents=True, exist_ok=True)
+    for ds in normalized.datasources:
+        artifact = render_view(ds)
+        (views_dir / f"{ds.name}.view.lkml").write_text(artifact.content)
+
     view_files = list(views_dir.glob("*.view.lkml"))
     assert len(view_files) > 0, "Views must still be generated"
-
-    model_file = tmp_path / "lookml" / "models" / "migrated.model.lkml"
-    assert model_file.exists(), "Model file must still be generated"

@@ -26,7 +26,7 @@ The system SHALL verify that every object in the normalized semantic model has a
 
 ### Requirement: LookML syntax sanity check
 
-The system SHALL parse each generated `.lkml` file for basic syntax sanity (block balance, identifier validity, required parameters present) and SHALL fail validation when a file does not parse. Additionally, the system SHALL detect aggregate function calls (`SUM`, `COUNT`, `AVG`, `MIN`, `MAX`, `COUNT_DISTINCT`) inside `dimension:` blocks and report them as errors.
+The system SHALL parse each generated `.lkml` file for basic syntax sanity (block balance, identifier validity, required parameters present) and SHALL fail validation when a file does not parse. Additionally, the system SHALL detect aggregate function calls (`SUM`, `COUNT`, `AVG`, `MIN`, `MAX`, `COUNT_DISTINCT`) inside `dimension:` blocks and report them as errors. The `type:` keyword checker SHALL recognize both field types (dimension/measure), dashboard visualization types, and dashboard filter types.
 
 #### Scenario: Malformed LookML fails validation
 - **WHEN** a generated `.lkml` file does not pass the syntax-sanity parser
@@ -51,6 +51,22 @@ The system SHALL parse each generated `.lkml` file for basic syntax sanity (bloc
 #### Scenario: ELSEIF in description does not fail validation
 - **WHEN** a generated `.lkml` file contains the string `ELSEIF` only inside a `description:` field (not in `sql:`)
 - **THEN** validation passes — only `sql:` expressions are checked for invalid keywords
+
+#### Scenario: Dashboard visualization type passes validation
+- **WHEN** a `.dashboard.lkml` file contains `type: looker_bar` in a dashboard element
+- **THEN** validation passes — `looker_bar` is a recognized dashboard visualization type
+
+#### Scenario: Dashboard single_value type passes validation
+- **WHEN** a `.dashboard.lkml` file contains `type: single_value` in a dashboard element
+- **THEN** validation passes — `single_value` is a recognized dashboard visualization type
+
+#### Scenario: Dashboard filter type passes validation
+- **WHEN** a `.dashboard.lkml` file contains `type: date_filter` in a dashboard filter block
+- **THEN** validation passes — `date_filter` is a recognized dashboard filter type
+
+#### Scenario: Unknown dashboard type fails validation
+- **WHEN** a `.dashboard.lkml` file contains `type: looker_invalid_viz` in a dashboard element
+- **THEN** validation fails with "Unknown LookML type: 'looker_invalid_viz'"
 
 ### Requirement: No unsupported calculation emitted as valid LookML
 

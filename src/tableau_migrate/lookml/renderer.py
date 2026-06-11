@@ -360,3 +360,57 @@ def _tableau_refs_to_lookml(sql: str) -> str:
         converted = converted.replace(f"__STASH_{i}__", original)
 
     return converted
+
+
+# ---------------------------------------------------------------------------
+# Model renderer (deterministic, no LLM)
+# ---------------------------------------------------------------------------
+
+def render_model(
+    model_name: str,
+    view_names: list,
+    join_relationships=None,
+    connection_name: str = "YOUR_CONNECTION_NAME",
+) -> str:
+    """Render a minimal LookML model file with optional join blocks.
+
+    Args:
+        model_name: The model name (used in the file header comment).
+        view_names: All view names to include and expose as explores.
+        join_relationships: Optional list of ``NormalizedJoinRelationship``
+            objects to render inside each explore.
+        connection_name: Value for the ``connection:`` declaration.
+
+    Returns:
+        A string containing valid LookML model file content.
+    """
+    from tableau_migrate.semantic.models import NormalizedJoinRelationship
+
+    rels: list = join_relationships or []
+    lines = [f'connection: "{connection_name}"', ""]
+    for vn in sorted(view_names):
+        lines.append(f'include: "/views/{vn}.view.lkml"')
+    lines.append("")
+
+    joins_by_explore: dict = {}
+    for jr in rels:
+        joins_by_explore.setdefault(jr.left_view, []).append(jr)
+
+    for vn in sorted(view_names):
+        explore_joins = joins_by_explore.get(vn, [])
+        if explore_joins:
+            lines.append(f"explore: {vn} {{")
+            lines.append(f'  label: "{vn.replace("_", " ").title()}"')
+            for jr in explore_joins:
+                lines.append(f"  join: {jr.right_view} {{")
+                lines.append(f"    type: {jr.join_type}")
+                lines.append(f"    relationship: {jr.relationship}")
+                lines.append(f"    sql_on: {jr.sql_on} ;;")
+                lines.append("  }")
+            lines.append("}")
+        else:
+            lines.append(f"explore: {vn} {{")
+            lines.append(f'  label: "{vn.replace("_", " ").title()}"')
+            lines.append("}")
+        lines.append("")
+    return "\n".join(lines)

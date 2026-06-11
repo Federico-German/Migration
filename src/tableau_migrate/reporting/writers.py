@@ -108,10 +108,13 @@ def _render_migration_report(
     warnings: Dict[str, List[str]],
     n_fields: int,
     n_unsupported: int,
+    n_dashboards: int = 0,
 ) -> str:
     lines = ["# Migration Report\n"]
     lines.append(f"- Total fields processed: {n_fields}")
     lines.append(f"- Unsupported fields: {n_unsupported}")
+    if n_dashboards > 0:
+        lines.append(f"- Dashboards generated: {n_dashboards}")
     lines.append("")
     if warnings:
         lines.append("## Warnings by Stage\n")
@@ -170,12 +173,16 @@ def write_run_artifacts(result: MigrationRunResult) -> None:
         out / "reports" / "unsupported_features.md",
         _render_unsupported_features(result.unsupported_features),
     )
+    n_dashboards = sum(
+        1 for k in result.lkml_artifacts if k.endswith(".dashboard.lkml")
+    )
     _write(
         out / "reports" / "migration_report.md",
         _render_migration_report(
             result.warnings,
             n_fields=len(result.field_mappings),
             n_unsupported=len(result.unsupported_features),
+            n_dashboards=n_dashboards,
         ),
     )
     _write(
