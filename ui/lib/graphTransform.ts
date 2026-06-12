@@ -9,7 +9,7 @@ export interface GraphNode {
   id: string;
   type: string;
   label: string;
-  metadata: Record<string, unknown>;
+  metadata?: Record<string, unknown>;
 }
 
 export interface GraphEdge {
@@ -65,7 +65,7 @@ export function transformGraph(
       data: {
         label: n.label,
         nodeType: n.type,
-        ...n.metadata,
+        ...(n.metadata ?? {}),
         ...enrichedData,
       },
     };

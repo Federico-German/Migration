@@ -141,6 +141,8 @@ export function SemanticGraph({ runId }: SemanticGraphProps) {
         {selectedNode && (
           <DetailPanel
             node={selectedNode}
+            nodes={visibleNodes}
+            edges={visibleEdges}
             runId={runId}
             onClose={() => setSelectedNode(null)}
             onFieldUpdated={(field, type) => {

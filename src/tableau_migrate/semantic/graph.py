@@ -5,10 +5,10 @@ import builtins
 import hashlib
 import json
 import logging
-from typing import List
+from typing import Any, Dict, List
 
 import networkx as nx
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 from tableau_migrate.semantic.models import NormalizedSemanticLayer
 
@@ -22,6 +22,7 @@ class SemanticNode(BaseModel):
     type: str
     name: str
     label: str = ""
+    metadata: Dict[str, Any] = Field(default_factory=dict)
 
     model_config = {"frozen": True}
 
@@ -102,6 +103,12 @@ def build_graph(normalized: NormalizedSemanticLayer) -> SemanticGraph:
         type="workbook",
         name=normalized.name,
         label=normalized.label,
+        metadata={
+            "source_type": normalized.source_type,
+            "datasource_count": len(normalized.datasources),
+            "worksheet_count": len(normalized.worksheets),
+            "dashboard_count": len(normalized.dashboards),
+        },
     ))
 
     # Build field lookup: raw field name -> NormalizedField id (per datasource)
@@ -110,18 +117,59 @@ def build_graph(normalized: NormalizedSemanticLayer) -> SemanticGraph:
 
     # Datasource nodes and field nodes
     for ds in normalized.datasources:
+        ds_meta: Dict[str, Any] = {
+            "field_count": len(ds.fields),
+            "hierarchy_count": len(ds.hierarchies),
+        }
+        if ds.connection_class is not None:
+            ds_meta["connection_class"] = ds.connection_class
+        if ds.dbname is not None:
+            ds_meta["database"] = ds.dbname
+        if ds.server is not None:
+            ds_meta["server"] = ds.server
+        if ds.db_schema is not None:
+            ds_meta["schema_name"] = ds.db_schema
+        if ds.table_name is not None:
+            ds_meta["table_name"] = ds.table_name
+        if ds.custom_sql is not None:
+            ds_meta["custom_sql"] = ds.custom_sql
+        if ds.source_table is not None:
+            ds_meta["source_table"] = ds.source_table
         graph.add_node(SemanticNode(
             id=ds.id,
             type="datasource",
             name=ds.name,
             label=ds.label,
+            metadata=ds_meta,
         ))
         for field in ds.fields:
+            field_meta: Dict[str, Any] = {
+                "is_parameter": field.is_parameter,
+                "referenced_fields": field.referenced_fields,
+            }
+            if field.datatype is not None:
+                field_meta["datatype"] = field.datatype
+            if field.role is not None:
+                field_meta["role"] = field.role
+            if field.formula is not None:
+                field_meta["formula"] = field.formula
+            if field.aggregation is not None:
+                field_meta["aggregation"] = field.aggregation
+            if field.calculation_class is not None:
+                field_meta["calculation_class"] = field.calculation_class
+            if field.original_tableau_name is not None:
+                field_meta["original_tableau_name"] = field.original_tableau_name
+            if field.is_parameter:
+                if field.param_domain_type is not None:
+                    field_meta["param_domain_type"] = field.param_domain_type
+                if field.param_default_value is not None:
+                    field_meta["param_default_value"] = field.param_default_value
             graph.add_node(SemanticNode(
                 id=field.id,
                 type="field",
                 name=field.name,
                 label=field.label,
+                metadata=field_meta,
             ))
             graph.add_edge(SemanticEdge(
                 source=ds.id,
@@ -148,6 +196,7 @@ def build_graph(normalized: NormalizedSemanticLayer) -> SemanticGraph:
                 type="hierarchy",
                 name=hier.name,
                 label=hier.label,
+                metadata={"field_names": hier.field_names},
             ))
             graph.add_edge(SemanticEdge(
                 source=ds.id,
@@ -227,11 +276,19 @@ def build_graph(normalized: NormalizedSemanticLayer) -> SemanticGraph:
             field_id_by_name_global[f"[{field.label}]"] = field.id
 
     for ws in normalized.worksheets:
+        ws_meta: Dict[str, Any] = {
+            "used_field_count": len(ws.used_field_names),
+        }
+        if ws.datasource_name is not None:
+            ws_meta["datasource_name"] = ws.datasource_name
+        if ws.mark_type is not None:
+            ws_meta["mark_type"] = ws.mark_type
         graph.add_node(SemanticNode(
             id=ws.id,
             type="worksheet",
             name=ws.name,
             label=ws.label,
+            metadata=ws_meta,
         ))
         for raw_field_name in ws.used_field_names:
             field_id = field_id_by_name_global.get(raw_field_name)
@@ -253,6 +310,10 @@ def build_graph(normalized: NormalizedSemanticLayer) -> SemanticGraph:
             type="dashboard",
             name=db.name,
             label=db.label,
+            metadata={
+                "worksheet_count": len(db.worksheet_names),
+                "worksheet_names": list(db.worksheet_names),
+            },
         ))
         for ws_name in db.worksheet_names:
             ws_id = ws_id_by_label.get(ws_name)
