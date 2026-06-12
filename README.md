@@ -133,7 +133,7 @@ Only the key for your configured provider is required. Copy `.env.example` to `.
 
 ## CLI Usage
 
-### analyze — ingest and analyze phases only, no LookML generated
+### analyze — ingest, analyze, and decide phases; no LookML generated
 
 ```bash
 # Single workbook file
@@ -150,7 +150,14 @@ Runs the graph through `ingest → analyze → decide`, then writes:
 - `<dir>/inventory.json`
 - `<dir>/normalized_semantic_model.json`
 - `<dir>/semantic_graph.json`
-- `<dir>/reports/` (report stubs)
+- `<dir>/reasoning_log.json` (when LLM calls were made)
+- `<dir>/reports/decision_log.md`
+- `<dir>/reports/unsupported_features.md`
+- `<dir>/reports/migration_report.md`
+- `<dir>/reports/warnings.md`
+- `<dir>/reports/field_mapping.csv`
+- `<dir>/reports/validation_report.md` (placeholder)
+- `<dir>/logs/run_<id>.jsonl`
 
 ### migrate — full pipeline
 
@@ -251,6 +258,8 @@ A successful `migrate` run produces:
   inventory.json
   normalized_semantic_model.json
   semantic_graph.json
+  reasoning_log.json            (only when LLM calls were made)
+  events.jsonl
   lookml/
     models/migrated.model.lkml     ← includes join: blocks for multi-table sources
     views/*.view.lkml              ← one file per table when datasource has joins
@@ -263,6 +272,8 @@ A successful `migrate` run produces:
     validation_report.md
   llm/
     llm_audit_log.json        (only when LLM calls were made)
+  logs/
+    run_<id>.jsonl            (detailed RunLogger output)
 ```
 
 ## Web UI
