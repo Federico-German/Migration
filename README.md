@@ -114,22 +114,100 @@ If only one file type is present, the tool proceeds with a warning:
 | TWB only | `workbook` | No `.tds`/`.tdsx` found — field metadata may be incomplete |
 | TDS only | `datasource` | No `.twb`/`.twbx` found — no worksheets or dashboards |
 
-## Installation
+## Installation & Setup
+
+Requires **Python ≥ 3.12** and **Node.js ≥ 20** (for the web UI).
+
+### 1. Create and activate a Python virtual environment
+
+```bash
+python3 -m venv .venv
+source .venv/bin/activate
+```
+
+> On Windows use `.venv\Scripts\activate` instead.
+
+### 2. Install Python dependencies
 
 ```bash
 pip install -e ".[dev]"
 ```
 
-Requires Python ≥ 3.12 and Node.js ≥ 20 (for the web UI).
+### 3. Set up environment variables
 
-## Environment Variables
+```bash
+cp .env.example .env
+```
+
+Open `.env` and fill in your API key:
 
 | Variable | Required when | Description |
 |---|---|---|
 | `OPENAI_API_KEY` | `llm.provider: openai` (default) | OpenAI API key. Never logged or emitted to any output file. |
 | `ANTHROPIC_API_KEY` | `llm.provider: anthropic` | Anthropic API key. Never logged or emitted to any output file. |
 
-Only the key for your configured provider is required. Copy `.env.example` to `.env` and fill in values.
+Only the key for your configured provider is required. See `config.yaml` to switch providers.
+
+### 4. Install Node.js dependencies (UI)
+
+```bash
+cd ui && npm install && cd ..
+```
+
+> If you use nvm, run `nvm use` inside `ui/` first — `.nvmrc` pins Node 20.
+
+### 5. Start the backend
+
+```bash
+make serve
+```
+
+This is a shortcut for:
+
+```bash
+tableau-migrate serve --output-dir ./output
+```
+
+The FastAPI server starts on **http://localhost:8000**.
+
+**Available parameters:**
+
+| Parameter | Default | Description |
+|---|---|---|
+| `--output-dir` | *(required)* | Directory where migration run outputs are stored |
+| `--port` | `8000` | Port to listen on |
+| `--open` | `false` | Open the browser automatically on startup |
+| `--config` | *(none)* | Path to a `config.yaml` to use as the server-wide LLM default |
+
+**Examples:**
+
+```bash
+# Custom port
+tableau-migrate serve --output-dir ./output --port 9000
+
+# Open browser automatically
+tableau-migrate serve --output-dir ./output --open
+
+# Use a config file as server-wide LLM default
+tableau-migrate serve --output-dir ./output --config config.yaml
+
+# All options combined
+tableau-migrate serve --output-dir ./output --port 9000 --open --config config.yaml
+```
+
+> When `--config` is supplied, its `llm` settings apply to every run. Per-request config (sent in `POST /api/migrations`) takes precedence over this default.
+
+### 6. Start the frontend
+
+Open a **second terminal** and run:
+
+```bash
+make ui-dev
+```
+
+The Next.js dev server starts on **http://localhost:3000** and proxies `/api` and `/ws` to `:8000`.
+
+Open **http://localhost:3000** in your browser.
 
 ## CLI Usage
 
